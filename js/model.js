@@ -11,7 +11,7 @@
 // not placed yet.
 
 import {
-  DEFAULT_PERM, EPS, boxesOverlap, columnTop, findSpot, isUprightPerm,
+  DEFAULT_PERM, EPS, boxesOverlap, findSpot, isUprightPerm,
   isValidPerm, outOfBoundsAxes, permsFor, settle, sizeFor, supportRatio,
 } from './geometry.js';
 
@@ -192,8 +192,8 @@ export function fitsSomewhere(state, item) {
 /**
  * Put an instance into a unit at the first free, supported spot.
  * Returns true when a conflict-free spot was found. With allowConflict, an
- * instance that does not fit is still put in the unit (in the back-left
- * corner, on top of whatever is there) so it shows up red and can be moved.
+ * instance that does not fit is still put at floor level in the back-left
+ * corner so it shows up red and can be moved.
  */
 export function autoPlace(state, inst, unitId, { allowConflict = false } = {}) {
   const item = findItem(state, inst.itemId);
@@ -206,10 +206,8 @@ export function autoPlace(state, inst, unitId, { allowConflict = false } = {}) {
     return true;
   }
   if (allowConflict) {
-    const [sx, sy, sz] = instanceSize(item, inst);
     inst.unitId = unitId;
-    inst.x = 0; inst.z = 0;
-    inst.y = columnTop({ x: 0, y: 0, z: 0, sx, sy, sz }, others);
+    inst.x = 0; inst.y = 0; inst.z = 0;
   }
   return false;
 }

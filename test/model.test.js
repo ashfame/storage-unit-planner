@@ -80,15 +80,16 @@ test('computeStatus warns about floating and barely supported items', () => {
 
 test('autoPlace with allowConflict still places, visibly in conflict', () => {
   const s = M.emptyState();
-  const u = M.addUnit(s, { label: 'U', L: 10, B: 10, H: 10 });
-  M.addItem(s, { label: 'A', L: 10, B: 10, H: 10, qty: 2 });
-  const [a, b] = s.instances;
-  assert.equal(M.autoPlace(s, a, u.id), true);
-  assert.equal(M.autoPlace(s, b, u.id), false);
-  assert.equal(b.unitId, null);
-  assert.equal(M.autoPlace(s, b, u.id, { allowConflict: true }), false);
-  assert.equal(b.unitId, u.id);
-  assert.ok(M.computeStatus(s).errors.has(b.id));
+  const u = M.addUnit(s, { label: 'U', L: 100, B: 100, H: 20 });
+  M.addItem(s, { label: 'Support', L: 60, B: 100, H: 10, qty: 1, upright: true });
+  M.addItem(s, { label: 'Plank', L: 100, B: 100, H: 10, qty: 1, upright: true });
+  const [support, plank] = s.instances;
+  assert.equal(M.autoPlace(s, support, u.id), true);
+  assert.equal(M.autoPlace(s, plank, u.id), false);
+  assert.equal(plank.unitId, null);
+  assert.equal(M.autoPlace(s, plank, u.id, { allowConflict: true }), false);
+  assert.deepEqual([plank.unitId, plank.x, plank.y, plank.z], [u.id, 0, 0, 0]);
+  assert.ok(M.computeStatus(s).errors.has(plank.id));
 });
 
 test('autoPackAll packs without conflicts and reports leftovers', () => {

@@ -60,13 +60,13 @@ function loadInitial() {
   try { raw = localStorage.getItem(STORAGE_KEY); } catch { /* storage blocked */ }
   if (raw) {
     try {
-      return M.sanitizeState(JSON.parse(raw));
+      return { state: M.sanitizeState(JSON.parse(raw)), saveInitial: false };
     } catch (err) {
       console.error(err);
       setTimeout(() => toast('Your saved plan could not be read, so the sample plan was loaded.', 'error'), 0);
     }
   }
-  return M.sampleState();
+  return { state: M.sampleState(), saveInitial: true };
 }
 
 function pushHistory(before) {
@@ -226,7 +226,7 @@ function renderItems() {
 function renderSelection() {
   const panel = $('#selection');
   const inst = selectedInstance();
-  if (!inst || !inst.unitId) { panel.hidden = true; panel.dataset.id = ''; return; }
+  if (!inst || !inst.unitId) { panel.hidden = true; return; }
   const s = app.state;
   const item = M.findItem(s, inst.itemId);
   const [sx, sy, sz] = M.instanceSize(item, inst);
@@ -236,15 +236,6 @@ function renderSelection() {
   const gravity = s.settings.gravity;
   const focused = document.activeElement && panel.contains(document.activeElement)
     ? document.activeElement.dataset.field : null;
-  if (focused && panel.dataset.id === inst.id) {
-    // Don't rebuild under the user's cursor; refresh the other values only.
-    for (const f of ['x', 'y', 'z']) {
-      const input = $(`[data-field="${f}"]`, panel);
-      if (input && f !== focused) input.value = fmt(inst[f]);
-    }
-    return;
-  }
-  panel.dataset.id = inst.id;
   panel.hidden = false;
   panel.innerHTML = `
     <div class="sel-head">
@@ -705,7 +696,10 @@ function wire() {
   window.addEventListener('storage', (e) => {
     if (e.key === STORAGE_KEY && e.newValue) {
       try {
-        const next = M.sanitizeState(JSON.parse(e.newValue));
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return;
+        const next = M.sanitizeState(JSON.parse(raw));
+        if (JSON.stringify(next) === JSON.stringify(app.state)) return;
         app.past = [];
         app.future = [];
         replaceState(next);
@@ -748,7 +742,8 @@ function onKey(e) {
 
 // ---------------------------------------------------------------- boot ----
 
-app.state = loadInitial();
+const initial = loadInitial();
+app.state = initial.state;
 try {
   viewer = new Viewer($('#viewport'), handlers);
 } catch (err) {
@@ -759,7 +754,7 @@ try {
 }
 wire();
 renderAll();
-save();
+if (initial.saveInitial) save();
 
 // Handle for debugging from the browser console.
 window.storagePlanner = { app, viewer };
