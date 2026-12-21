@@ -91,6 +91,23 @@ test('settle never stacks boxes that collide at the same level', () => {
   assert.ok(G.boxesOverlap(a, b));
 });
 
+test('settle never lifts a box onto one it intersects', () => {
+  const shelf = box(70, 0, 0, 30, 80, 50);
+  const board = box(0, 80, 0, 100, 10, 50);
+  const tall = box(0, 0, 0, 60, 90, 50);
+  G.settle([shelf, board, tall]);
+  assert.equal(board.y, 80);
+  assert.equal(tall.y, 0);
+  assert.ok(G.boxesOverlap(board, tall));
+});
+
+test('settle lands a floating box on a box fully below it', () => {
+  const base = box(0, 0, 0, 10, 20, 10);
+  const floater = box(2, 35, 2, 5, 5, 5);
+  G.settle([floater, base]);
+  assert.equal(floater.y, 20);
+});
+
 test('settle lets a stack ride down when its support drops', () => {
   const a = box(0, 0, 0, 10, 20, 10);
   const b = box(0, 20, 0, 10, 10, 10);

@@ -26,6 +26,7 @@ function esc(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 const fmt = M.fmt;
+const inputNumber = (el) => (el.value.trim() === '' ? NaN : Number(el.value));
 const lu = () => app.state.settings.lengthUnit;
 const dimsText = (a, b, c) => `${fmt(a)} × ${fmt(b)} × ${fmt(c)} ${esc(lu())}`;
 
@@ -161,6 +162,31 @@ function renderSettings() {
   document.querySelectorAll('.lu').forEach((el) => { el.textContent = st.lengthUnit; });
 }
 
+/** Rebuild a keyed list only when its rows change; otherwise update rows in place so buttons survive. */
+function patchList(list, ids, rows) {
+  const current = [...list.children].map((li) => li.dataset.id);
+  if (current.length !== ids.length || ids.some((id, i) => id !== current[i])) {
+    list.innerHTML = rows.join('');
+    return;
+  }
+  const tpl = document.createElement('template');
+  tpl.innerHTML = rows.join('');
+  [...tpl.content.children].forEach((next, i) => morph(list.children[i], next));
+}
+
+function morph(el, next) {
+  for (const { name } of [...el.attributes]) if (!next.hasAttribute(name)) el.removeAttribute(name);
+  for (const { name, value } of [...next.attributes]) if (el.getAttribute(name) !== value) el.setAttribute(name, value);
+  const a = [...el.childNodes];
+  const b = [...next.childNodes];
+  const same = a.length === b.length && a.every((n, i) => n.nodeName === b[i].nodeName);
+  if (!same) { el.replaceChildren(...b); return; }
+  a.forEach((n, i) => {
+    if (n.nodeType === Node.ELEMENT_NODE) morph(n, b[i]);
+    else if (n.nodeValue !== b[i].nodeValue) n.nodeValue = b[i].nodeValue;
+  });
+}
+
 function renderUnits() {
   const s = app.state;
   const list = $('#unitList');
@@ -168,7 +194,7 @@ function renderUnits() {
     list.innerHTML = '<li class="empty">No storage units yet. Add one to start planning.</li>';
     return;
   }
-  list.innerHTML = s.units.map((u) => {
+  patchList(list, s.units.map((u) => u.id), s.units.map((u) => {
     const st = app.status.units.get(u.id);
     const pct = Math.min(100, st.pct);
     return `<li class="row unit-row${u.id === app.activeUnitId ? ' active' : ''}" data-id="${esc(u.id)}">
@@ -184,7 +210,7 @@ function renderUnits() {
         <button data-act="delete-unit" class="danger" title="Delete">Delete</button>
       </div>
     </li>`;
-  }).join('');
+  }));
 }
 
 function renderItems() {
@@ -198,7 +224,7 @@ function renderItems() {
     list.innerHTML = '<li class="empty">No items yet. Add the things you want to store.</li>';
     return;
   }
-  list.innerHTML = s.items.map((it) => {
+  patchList(list, s.items.map((it) => it.id), s.items.map((it) => {
     const mine = s.instances.filter((i) => i.itemId === it.id);
     const placed = mine.filter((i) => i.unitId).length;
     const conflicts = mine.filter((i) => app.status.errors.has(i.id)).length;
@@ -220,7 +246,7 @@ function renderItems() {
         <button data-act="delete-item" class="danger">Delete</button>
       </div>
     </li>`;
-  }).join('');
+  }));
 }
 
 function renderSelection() {
@@ -649,7 +675,7 @@ function wire() {
 
   $('#setLengthUnit').addEventListener('change', (e) => commit((s) => { s.settings.lengthUnit = e.target.value; }));
   $('#setSnap').addEventListener('change', (e) => {
-    const v = Number(e.target.value);
+    const v = inputNumber(e.target);
     if (!Number.isFinite(v) || v < 0) { e.target.value = app.state.settings.snap; return; }
     commit((s) => { s.settings.snap = v; });
   });
@@ -702,7 +728,7 @@ function wire() {
     const inst = selectedInstance();
     if (!field || !inst) return;
     if (field === 'unit') { moveSelectedToUnit(e.target.value); return; }
-    const v = Number(e.target.value);
+    const v = inputNumber(e.target);
     if (!Number.isFinite(v)) { e.target.value = fmt(inst[field]); return; }
     commit(() => { inst[field] = G.roundTiny(v); });
   });

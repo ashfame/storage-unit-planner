@@ -126,6 +126,23 @@ test('settleUnits applies gravity', () => {
   assert.equal(s.instances[0].y, 0);
 });
 
+test('the no-room fallback stays red under gravity without moving other items', () => {
+  const s = M.emptyState();
+  const u = M.addUnit(s, { label: 'U', L: 100, B: 50, H: 100 });
+  M.addItem(s, { label: 'Shelf', L: 30, B: 50, H: 80, qty: 1, upright: true });
+  M.addItem(s, { label: 'Board', L: 100, B: 50, H: 10, qty: 1, upright: true });
+  M.addItem(s, { label: 'Tall', L: 60, B: 50, H: 90, qty: 1, upright: true });
+  const [shelf, board, tall] = s.instances;
+  Object.assign(shelf, { unitId: u.id, x: 70, y: 0, z: 0 });
+  Object.assign(board, { unitId: u.id, x: 0, y: 80, z: 0 });
+  assert.equal(M.autoPlace(s, tall, u.id, { allowConflict: true }), false);
+  assert.deepEqual([tall.x, tall.y, tall.z], [0, 0, 0]);
+  M.settleUnits(s);
+  assert.equal(board.y, 80, 'the board is not lifted');
+  assert.equal(tall.y, 0);
+  assert.ok(M.computeStatus(s).errors.has(tall.id), 'the fallback item is red');
+});
+
 test('sanitizeState round-trips a real plan', () => {
   const s = M.sampleState();
   const back = M.sanitizeState(JSON.parse(JSON.stringify(s)));

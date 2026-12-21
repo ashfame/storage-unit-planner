@@ -134,8 +134,8 @@ export function supportRatio(box, others) {
 
 /**
  * Gravity: let every box fall until it rests on the floor or on a box that
- * started out below it. Boxes at the same level never climb on top of each
- * other, so a sideways collision stays a (visible) collision. Mutates `y`.
+ * started out entirely below it. Boxes that intersect never climb on top of
+ * each other, so a collision stays a (visible) collision. Mutates `y`.
  */
 export function settle(boxes) {
   const order = boxes
@@ -145,7 +145,7 @@ export function settle(boxes) {
   for (const p of order) {
     let y = 0;
     for (const d of done) {
-      if (d.y0 < p.y0 - EPS && footprintsOverlap(d.b, p.b)) {
+      if (d.y0 + d.b.sy <= p.y0 + EPS && footprintsOverlap(d.b, p.b)) {
         y = Math.max(y, d.b.y + d.b.sy);
       }
     }
