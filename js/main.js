@@ -234,36 +234,65 @@ function renderSelection() {
   const errs = app.status.errors.get(inst.id) || [];
   const warns = app.status.warnings.get(inst.id) || [];
   const gravity = s.settings.gravity;
-  const focused = document.activeElement && panel.contains(document.activeElement)
-    ? document.activeElement.dataset.field : null;
+  const structureKey = JSON.stringify([
+    inst.id,
+    s.units.map((u) => [u.id, u.label]),
+    item.upright,
+    gravity,
+  ]);
+  if (panel.dataset.structureKey !== structureKey) {
+    panel.dataset.structureKey = structureKey;
+    panel.innerHTML = `
+      <div class="sel-head">
+        <span class="swatch" data-selection="swatch"></span>
+        <strong data-selection="label"></strong>
+        <span class="muted" data-selection="count"></span>
+        <button class="icon" data-sel="close" title="Deselect (Esc)" aria-label="Deselect">×</button>
+      </div>
+      <div class="sel-sub" data-selection="dimensions"></div>
+      <label class="sel-unit">In
+        <select name="sel-unit" data-field="unit">${s.units.map((u) => `<option value="${esc(u.id)}">${esc(u.label)}</option>`).join('')}</select>
+      </label>
+      <div class="sel-pos">
+        <label title="Distance from the left wall">From left<input type="number" step="any" name="sel-x" data-field="x"></label>
+        <label title="Distance from the back wall">From back<input type="number" step="any" name="sel-z" data-field="z"></label>
+        <label data-selection="height-label">From floor<input type="number" step="any" name="sel-y" data-field="y"></label>
+      </div>
+      <div class="sel-buttons">
+        <button data-sel="turn" title="Rotate 90° around the vertical axis">⟳ Turn <kbd>R</kbd></button>
+        <button data-sel="tip-forward">Tip fwd <kbd>T</kbd></button>
+        <button data-sel="tip-side">Tip side <kbd>F</kbd></button>
+        <button data-sel="find-spot" title="Move to the first free spot in this unit">Find free spot</button>
+        <button data-sel="unplace" title="Take out of the unit (Delete)">Take out <kbd>Del</kbd></button>
+      </div>
+      <div data-selection="problems"></div>
+    `;
+  }
   panel.hidden = false;
-  panel.innerHTML = `
-    <div class="sel-head">
-      <span class="swatch" style="background:${esc(item.color)}"></span>
-      <strong>${esc(item.label)}</strong>
-      <span class="muted">#${mine.indexOf(inst) + 1} of ${mine.length}</span>
-      <button class="icon" data-sel="close" title="Deselect (Esc)" aria-label="Deselect">×</button>
-    </div>
-    <div class="sel-sub">As placed: ${fmt(sx)} wide × ${fmt(sz)} deep × ${fmt(sy)} tall ${esc(lu())}</div>
-    <label class="sel-unit">In
-      <select name="sel-unit" data-field="unit">${s.units.map((u) => `<option value="${esc(u.id)}"${u.id === inst.unitId ? ' selected' : ''}>${esc(u.label)}</option>`).join('')}</select>
-    </label>
-    <div class="sel-pos">
-      <label title="Distance from the left wall">From left<input type="number" step="any" name="sel-x" data-field="x" value="${fmt(inst.x)}"></label>
-      <label title="Distance from the back wall">From back<input type="number" step="any" name="sel-z" data-field="z" value="${fmt(inst.z)}"></label>
-      <label title="${gravity ? 'Set by gravity — turn gravity off to edit' : 'Height above the floor'}">From floor<input type="number" step="any" name="sel-y" data-field="y" value="${fmt(inst.y)}"${gravity ? ' disabled' : ''}></label>
-    </div>
-    <div class="sel-buttons">
-      <button data-sel="turn" title="Rotate 90° around the vertical axis">⟳ Turn <kbd>R</kbd></button>
-      <button data-sel="tip-forward" ${item.upright ? 'disabled title="Marked keep upright"' : 'title="Tip over forwards/backwards"'}>Tip fwd <kbd>T</kbd></button>
-      <button data-sel="tip-side" ${item.upright ? 'disabled title="Marked keep upright"' : 'title="Tip over sideways"'}>Tip side <kbd>F</kbd></button>
-      <button data-sel="find-spot" title="Move to the first free spot in this unit">Find free spot</button>
-      <button data-sel="unplace" title="Take out of the unit (Delete)">Take out <kbd>Del</kbd></button>
-    </div>
-    ${errs.map((t) => `<div class="problem bad">✖ ${esc(t)}</div>`).join('')}
-    ${warns.map((t) => `<div class="problem warn">⚠ ${esc(t)}</div>`).join('')}
-  `;
-  if (focused) $(`[data-field="${focused}"]`, panel)?.focus();
+  $('[data-selection="swatch"]', panel).style.background = item.color;
+  $('[data-selection="label"]', panel).textContent = item.label;
+  $('[data-selection="count"]', panel).textContent = `#${mine.indexOf(inst) + 1} of ${mine.length}`;
+  $('[data-selection="dimensions"]', panel).textContent = `As placed: ${fmt(sx)} wide × ${fmt(sz)} deep × ${fmt(sy)} tall ${lu()}`;
+  $('[data-field="unit"]', panel).value = inst.unitId;
+  for (const field of ['x', 'y', 'z']) {
+    const input = $(`[data-field="${field}"]`, panel);
+    if (input !== document.activeElement) input.value = fmt(inst[field]);
+  }
+  const heightInput = $('[data-field="y"]', panel);
+  heightInput.disabled = gravity;
+  $('[data-selection="height-label"]', panel).title = gravity ? 'Set by gravity — turn gravity off to edit' : 'Height above the floor';
+  for (const [action, title] of [
+    ['tip-forward', 'Tip over forwards/backwards'],
+    ['tip-side', 'Tip over sideways'],
+  ]) {
+    const button = $(`[data-sel="${action}"]`, panel);
+    button.disabled = item.upright;
+    button.title = item.upright ? 'Marked keep upright' : title;
+  }
+  $('[data-selection="problems"]', panel).innerHTML = [
+    ...errs.map((t) => `<div class="problem bad">✖ ${esc(t)}</div>`),
+    ...warns.map((t) => `<div class="problem warn">⚠ ${esc(t)}</div>`),
+  ].join('');
 }
 
 // --------------------------------------------------------- 3D handlers ----
