@@ -510,7 +510,6 @@ async function importPlan(file) {
   pushHistory(JSON.stringify(app.state));
   replaceState(next);
   save();
-  viewer.setView('3d');
   toast('Plan imported.');
 }
 
@@ -524,7 +523,6 @@ function newPlan(sample) {
   if (!sample) next.settings = { ...app.state.settings };
   replaceState(next);
   save();
-  viewer.setView('3d');
 }
 
 // ------------------------------------------------------------- dialogs ----
@@ -571,7 +569,6 @@ function submitUnitDialog(e) {
   if (newId) {
     app.activeUnitId = newId;
     renderAll();
-    viewer.setView(viewer.view);
   }
 }
 

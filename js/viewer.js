@@ -36,7 +36,7 @@ export class Viewer {
     this.gap = 0;
     this.textures = new Map();
     this.view = '3d';
-    this.fitted = false;
+    this.layoutKey = null;
     this.pointer = null;
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -102,6 +102,12 @@ export class Viewer {
 
   sync(state, status, selectedId, activeUnitId) {
     this.state = state;
+    const layoutKey = JSON.stringify(state.units.map((u) => [u.id, u.L, u.B, u.H]));
+    const layoutChanged = layoutKey !== this.layoutKey;
+    const direction = layoutChanged && this.layoutKey !== null
+      ? this.camera.position.clone().sub(this.controls.target)
+      : null;
+    this.layoutKey = layoutKey;
     const maxDim = Math.max(1, ...state.units.flatMap((u) => [u.L, u.B, u.H]));
     this.maxDim = maxDim;
     this.gap = maxDim * 0.3;
@@ -187,10 +193,7 @@ export class Viewer {
     }
     this.pruneTextures();
 
-    if (!this.fitted && state.units.length) {
-      this.fitted = true;
-      this.setView('3d');
-    }
+    if (layoutChanged) this.setView(this.view, null, direction);
     this.requestRender();
   }
 
@@ -341,7 +344,7 @@ export class Viewer {
   // ----------------------------------------------------------- camera ----
 
   /** view: '3d' | 'top' | 'front' | 'side'; unitId limits the framing to one unit. */
-  setView(view = this.view, unitId = null) {
+  setView(view = this.view, unitId = null, direction = null) {
     this.view = view;
     const lays = unitId ? this.layout.filter((l) => l.id === unitId) : this.layout;
     const min = new THREE.Vector3(Infinity, 0, Infinity);
@@ -357,7 +360,9 @@ export class Viewer {
     const vfov = THREE.MathUtils.degToRad(this.camera.fov);
     const hfov = 2 * Math.atan(Math.tan(vfov / 2) * this.camera.aspect);
     const dist = (radius / Math.sin(Math.min(vfov, hfov) / 2)) * 0.9;
-    const dir = new THREE.Vector3(...VIEW_DIRS[view]).normalize();
+    const dir = direction?.lengthSq() > 1e-12
+      ? direction.clone().normalize()
+      : new THREE.Vector3(...VIEW_DIRS[view]).normalize();
     this.camera.near = dist / 200;
     this.camera.far = dist * 50;
     this.camera.position.copy(center).addScaledVector(dir, dist);
