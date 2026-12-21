@@ -97,15 +97,37 @@ export function columnTop(box, others) {
   return top;
 }
 
-/**
- * Fraction (0..1) of the box's base that rests on the floor or on the tops of
- * other boxes. `others` must not overlap each other for the sum to be exact.
- */
+/** Fraction (0..1) of the box's base that rests on the floor or other boxes. */
 export function supportRatio(box, others) {
   if (box.y <= EPS) return 1;
-  let area = 0;
+  const rectangles = [];
   for (const o of others) {
-    if (Math.abs(o.y + o.sy - box.y) <= 1e-4) area += footprintIntersectionArea(box, o);
+    if (Math.abs(o.y + o.sy - box.y) > 1e-4) continue;
+    const x0 = Math.max(box.x, o.x);
+    const x1 = Math.min(box.x + box.sx, o.x + o.sx);
+    const z0 = Math.max(box.z, o.z);
+    const z1 = Math.min(box.z + box.sz, o.z + o.sz);
+    if (x1 - x0 > EPS && z1 - z0 > EPS) rectangles.push({ x0, x1, z0, z1 });
+  }
+  let area = 0;
+  const xs = uniqueSorted(rectangles.flatMap((r) => [r.x0, r.x1]));
+  for (let i = 0; i < xs.length - 1; i++) {
+    const x0 = xs[i];
+    const x1 = xs[i + 1];
+    const intervals = rectangles
+      .filter((r) => rangesOverlap(x0, x1, r.x0, r.x1))
+      .map((r) => [r.z0, r.z1])
+      .sort((a, b) => a[0] - b[0]);
+    if (!intervals.length) continue;
+    let [z0, z1] = intervals[0];
+    for (let j = 1; j < intervals.length; j++) {
+      if (intervals[j][0] <= z1 + EPS) z1 = Math.max(z1, intervals[j][1]);
+      else {
+        area += (x1 - x0) * (z1 - z0);
+        [z0, z1] = intervals[j];
+      }
+    }
+    area += (x1 - x0) * (z1 - z0);
   }
   return Math.min(1, area / (box.sx * box.sz));
 }
@@ -175,6 +197,7 @@ export function findSpot(unit, options, others, minSupport = 0.7) {
           if (best && (y > best.box.y + EPS ||
             (Math.abs(y - best.box.y) <= EPS && x >= best.box.x - EPS))) break;
           const box = { x, y, z, sx, sy, sz };
+          if (outOfBoundsAxes(box, unit).length) continue;
           if (column.some((o) => boxesOverlap(box, o))) continue;
           if (supportRatio(box, column) < minSupport - EPS) continue;
           best = { box, perm: opt.perm };

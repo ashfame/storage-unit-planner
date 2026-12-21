@@ -62,6 +62,16 @@ test('supportRatio measures how much of the base rests on something', () => {
   assert.equal(G.supportRatio(box(0, 20, 0, 10, 10, 10), [base]), 0);
 });
 
+test('supportRatio counts overlapping supports only once', () => {
+  const supportA = box(0, 0, 0, 4, 10, 10);
+  const supportB = box(0, 0, 0, 4, 10, 10);
+  const plank = box(0, 10, 0, 10, 10, 10);
+  assert.equal(G.supportRatio(plank, [supportA, supportB]), 0.4);
+  assert.equal(G.findSpot({ L: 10, B: 10, H: 20 }, [
+    { perm: [0, 2, 1], size: [10, 10, 10] },
+  ], [supportA, supportB]), null);
+});
+
 test('settle drops boxes onto what is below them', () => {
   const a = box(0, 0, 0, 10, 10, 10);
   const b = box(0, 50, 0, 10, 5, 10); // floating above a
@@ -136,6 +146,18 @@ test('findSpot refuses poorly supported spots', () => {
   // A 100-long plank can only go on top of the small box, with 10% support.
   const plank = [{ perm: [0, 2, 1], size: [100, 10, 10] }];
   assert.equal(G.findSpot(u, plank, [small]), null);
+});
+
+test('findSpot ignores candidate faces outside every unit boundary', () => {
+  const u = { L: 10, B: 10, H: 10 };
+  const opts = [{ perm: [0, 2, 1], size: [5, 5, 5] }];
+  const outsideX = box(-20, 0, 0, 10, 5, 5);
+  const outsideY = box(0, -20, 0, 5, 10, 5);
+  const outsideZ = box(0, 0, -20, 5, 5, 10);
+  for (const existing of [outsideX, outsideY, outsideZ]) {
+    const spot = G.findSpot(u, opts, [existing]);
+    assert.deepEqual([spot.x, spot.y, spot.z], [0, 0, 0]);
+  }
 });
 
 test('snapAxis prefers nearby edges, else the grid', () => {
