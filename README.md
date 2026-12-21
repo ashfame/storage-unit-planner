@@ -12,7 +12,9 @@ A browser app for planning how your things stack inside storage units, in 3D.
   **red**, with the reason, and counted in the sidebar. Items resting on less than half
   of their base get **amber stripes**.
 - **Place 1 / Place all / Auto-pack everything** find free, well-supported spots for you.
-  They fill from the back wall forwards, floor to ceiling.
+  They fill from the back wall forwards, floor to ceiling. When there is no room left,
+  Place 1 puts the item in the back-left corner of the floor, marked red, and Place all
+  stops and tells you how many it placed.
 - Undo/redo (`Ctrl+Z` / `Ctrl+Shift+Z`). The plan is saved in your browser. Use
   Export/Import (JSON) to back it up or move it to another device.
 

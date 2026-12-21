@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Storage Unit Planner</title>
+  <meta name="description" content="Plan how your things stack inside storage units, in 3D.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 3 29 9.5v13L16 29 3 22.5v-13z' fill='%234e79a7'/%3E%3Cpath d='M3 9.5 16 16l13-6.5M16 16v13' stroke='%23fff' stroke-width='2' fill='none'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/style.css">
+  <script type="importmap">
+    { "imports": { "three": "./vendor/three/three.module.js", "three/addons/": "./vendor/three/addons/" } }
+  </script>
+  <script type="module" src="js/main.js"></script>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <header class="topbar">
+        <h1>Storage Unit Planner</h1>
+        <div class="topbar-actions">
+          <button id="undoBtn" class="icon" title="Undo (Ctrl+Z)" aria-label="Undo">↶</button>
+          <button id="redoBtn" class="icon" title="Redo (Ctrl+Shift+Z)" aria-label="Redo">↷</button>
+          <details id="menu" class="menu">
+            <summary class="icon" title="More" aria-label="More actions">⋯</summary>
+            <div class="menu-list">
+              <button data-menu="autopack">Auto-pack everything</button>
+              <button data-menu="unplace-all">Take everything out</button>
+              <hr>
+              <button data-menu="export">Export plan (JSON)</button>
+              <button data-menu="import">Import plan…</button>
+              <hr>
+              <button data-menu="sample">Load sample plan</button>
+              <button data-menu="new" class="danger">New empty plan</button>
+            </div>
+          </details>
+        </div>
+      </header>
+
+      <section class="settings">
+        <label title="Just a label — numbers are not converted">Units
+          <select id="setLengthUnit">
+            <option value="cm">cm</option><option value="mm">mm</option><option value="m">m</option>
+            <option value="in">in</option><option value="ft">ft</option>
+          </select>
+        </label>
+        <label title="Drag positions round to this step (0 = off)">Grid
+          <input id="setSnap" type="number" min="0" step="any">
+        </label>
+        <label class="check" title="Items fall until they rest on the floor or on another item"><input id="setGravity" type="checkbox"> Gravity</label>
+        <label class="check" title="While dragging, line items up with walls and neighbours"><input id="setEdgeSnap" type="checkbox"> Snap to edges</label>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Storage units</h2>
+          <button id="addUnitBtn" class="primary">+ Add unit</button>
+        </div>
+        <ul id="unitList" class="list"></ul>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Items</h2>
+          <button id="addItemBtn" class="primary">+ Add item</button>
+        </div>
+        <p id="placeTarget" class="hint"></p>
+        <ul id="itemList" class="list"></ul>
+      </section>
+
+      <details id="help" class="help">
+        <summary>How to use</summary>
+        <ul>
+          <li><b>Drag</b> an item to move it — across units too. With gravity on it lands on top of whatever is under it.</li>
+          <li><b>Drag empty space</b> to orbit, <b>right-drag</b> to pan, <b>scroll</b> to zoom.</li>
+          <li><kbd>R</kbd> turn · <kbd>T</kbd> tip forward · <kbd>F</kbd> tip sideways (works mid-drag too)</li>
+          <li><kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> nudge by one grid step (<kbd>Shift</kbd> ×10) · <kbd>PgUp</kbd>/<kbd>PgDn</kbd> up/down when gravity is off</li>
+          <li><kbd>Del</kbd> take out · <kbd>Esc</kbd> deselect · <kbd>Ctrl</kbd>+<kbd>Z</kbd> undo · <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> redo</li>
+          <li><span class="legend-chip error"></span> Red = breaks the unit’s dimensions or overlaps another item. <span class="legend-chip warn"></span> Amber stripes = resting on less than half its base.</li>
+          <li>Length = left→right, Breadth = back→front (door), Height = floor→ceiling. Your plan is saved in this browser; use Export to back it up.</li>
+        </ul>
+      </details>
+    </aside>
+
+    <main id="viewport" class="viewport">
+      <div class="view-controls" role="toolbar" aria-label="Camera">
+        <button data-view="3d">3D</button>
+        <button data-view="top">Top</button>
+        <button data-view="front">Front</button>
+        <button data-view="side">Side</button>
+        <button id="focusBtn" title="Zoom to the active unit">Focus unit</button>
+      </div>
+      <div id="conflictBadge" class="conflict-badge" hidden></div>
+      <div id="selection" class="selection" hidden></div>
+      <div id="tooltip" class="tooltip" hidden></div>
+      <div id="noWebgl" class="empty-hint no-webgl" hidden>
+        <p><b>The 3D view could not start.</b><br>This browser has WebGL turned off or unsupported.<br>Try a current Chrome, Firefox, Edge or Safari, or enable hardware acceleration.</p>
+      </div>
+      <div id="emptyHint" class="empty-hint" hidden>
+        <p>Start by adding a storage unit.</p>
+        <button id="emptyAddUnit" class="primary">+ Add storage unit</button>
+      </div>
+    </main>
+  </div>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+
+  <dialog id="unitDialog">
+    <form>
+      <h2>Add storage unit</h2>
+      <label>Label <input name="label" maxlength="60" required></label>
+      <div class="dims">
+        <label>Length (<span class="lu">cm</span>) <input name="L" type="number" min="0" step="any" required></label>
+        <label>Breadth (<span class="lu">cm</span>) <input name="B" type="number" min="0" step="any" required></label>
+        <label>Height (<span class="lu">cm</span>) <input name="H" type="number" min="0" step="any" required></label>
+      </div>
+      <p class="form-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button type="button" data-cancel>Cancel</button>
+        <button type="submit" class="primary">Add unit</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="itemDialog">
+    <form>
+      <h2>Add item</h2>
+      <label>Label <input name="label" maxlength="60" placeholder="e.g. Moving box" required></label>
+      <div class="dims">
+        <label>Length (<span class="lu">cm</span>) <input name="L" type="number" min="0" step="any" required></label>
+        <label>Breadth (<span class="lu">cm</span>) <input name="B" type="number" min="0" step="any" required></label>
+        <label>Height (<span class="lu">cm</span>) <input name="H" type="number" min="0" step="any" required></label>
+      </div>
+      <div class="dims">
+        <label>Quantity <input name="qty" type="number" min="1" max="500" step="1" required></label>
+        <label>Colour <input name="color" type="color"></label>
+      </div>
+      <label class="check"><input name="upright" type="checkbox"> Keep upright (can be turned, never tipped over)</label>
+      <label class="check place-row"><input name="place" type="checkbox"> Place into the active unit right away</label>
+      <p class="form-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button type="button" data-cancel>Cancel</button>
+        <button type="submit" class="primary">Add item</button>
+      </div>
+    </form>
+  </dialog>
+
+  <input id="importFile" type="file" accept=".json,application/json" hidden>
+  <noscript>This app needs JavaScript.</noscript>
+</body>
+</html>
