@@ -108,6 +108,20 @@ test('settle lands a floating box on a box fully below it', () => {
   assert.equal(floater.y, 20);
 });
 
+test('settle keeps a box on a support that was below it before the change', () => {
+  const grown = { ...box(0, 0, 0, 10, 40, 10), prevY: 0, prevTop: 20 };
+  const rider = { ...box(0, 20, 0, 10, 10, 10), prevY: 20, prevTop: 30 };
+  G.settle([rider, grown]);
+  assert.equal(rider.y, 40);
+});
+
+test('settle uses the current layout for boxes that moved', () => {
+  const base = { ...box(0, 0, 0, 10, 30, 10), prevY: 0, prevTop: 60 };
+  const top = { ...box(0, 30, 0, 10, 10, 10), prevY: 30, prevTop: 40 };
+  G.settle([top, base]);
+  assert.equal(top.y, 30);
+});
+
 test('settle lets a stack ride down when its support drops', () => {
   const a = box(0, 0, 0, 10, 20, 10);
   const b = box(0, 20, 0, 10, 10, 10);

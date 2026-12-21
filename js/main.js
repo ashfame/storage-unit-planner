@@ -81,7 +81,7 @@ function commit(mutate) {
   if (app.drag) return;
   const before = JSON.stringify(app.state);
   mutate(app.state);
-  if (app.state.settings.gravity) M.settleUnits(app.state);
+  if (app.state.settings.gravity) M.settleUnits(app.state, null, JSON.parse(before));
   if (JSON.stringify(app.state) !== before) {
     pushHistory(before);
     save();

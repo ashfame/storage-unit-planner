@@ -135,12 +135,30 @@ test('the no-room fallback stays red under gravity without moving other items', 
   const [shelf, board, tall] = s.instances;
   Object.assign(shelf, { unitId: u.id, x: 70, y: 0, z: 0 });
   Object.assign(board, { unitId: u.id, x: 0, y: 80, z: 0 });
+  const before = JSON.parse(JSON.stringify(s));
   assert.equal(M.autoPlace(s, tall, u.id, { allowConflict: true }), false);
   assert.deepEqual([tall.x, tall.y, tall.z], [0, 0, 0]);
-  M.settleUnits(s);
+  M.settleUnits(s, null, before);
   assert.equal(board.y, 80, 'the board is not lifted');
   assert.equal(tall.y, 0);
   assert.ok(M.computeStatus(s).errors.has(tall.id), 'the fallback item is red');
+});
+
+test('settleUnits lifts what rested on an item when it is tipped taller', () => {
+  const s = M.emptyState();
+  const u = M.addUnit(s, { label: 'U', L: 100, B: 100, H: 100 });
+  M.addItem(s, { label: 'A', L: 40, B: 40, H: 20, qty: 1 });
+  M.addItem(s, { label: 'B', L: 40, B: 40, H: 10, qty: 1 });
+  M.addItem(s, { label: 'C', L: 40, B: 40, H: 10, qty: 1 });
+  const [a, b, c] = s.instances;
+  Object.assign(a, { unitId: u.id, x: 0, y: 0, z: 0, perm: [0, 2, 1] });
+  Object.assign(b, { unitId: u.id, x: 0, y: 20, z: 0 });
+  Object.assign(c, { unitId: u.id, x: 0, y: 30, z: 0 });
+  const before = JSON.parse(JSON.stringify(s));
+  a.perm = [0, 1, 2];
+  M.settleUnits(s, null, before);
+  assert.deepEqual([a.y, b.y, c.y], [0, 40, 50]);
+  noConflicts(s);
 });
 
 test('sanitizeState round-trips a real plan', () => {

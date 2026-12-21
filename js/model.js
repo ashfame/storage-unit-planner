@@ -232,10 +232,24 @@ export function autoPackAll(state, unitOrder = state.units.map((u) => u.id)) {
   return { placed, total: queue.length };
 }
 
-/** Apply gravity in every unit (optionally leaving one instance untouched). */
-export function settleUnits(state, excludeId = null) {
+/**
+ * Apply gravity in every unit (optionally leaving one instance untouched).
+ * `before` is the state prior to the change, so what rested on an item before
+ * keeps resting on it.
+ */
+export function settleUnits(state, excludeId = null, before = null) {
+  const prev = new Map();
+  if (before) {
+    for (const unit of before.units) {
+      for (const e of unitEntries(before, unit.id)) prev.set(e.inst.id, { unitId: unit.id, box: e.box });
+    }
+  }
   for (const unit of state.units) {
     const entries = unitEntries(state, unit.id, excludeId);
+    for (const e of entries) {
+      const p = prev.get(e.inst.id);
+      if (p && p.unitId === unit.id) Object.assign(e.box, { prevY: p.box.y, prevTop: p.box.y + p.box.sy });
+    }
     settle(entries.map((e) => e.box));
     for (const e of entries) e.inst.y = e.box.y;
   }
