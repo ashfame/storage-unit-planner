@@ -94,7 +94,7 @@ function replaceState(next) {
   viewer.cancelPointer();
   app.state = next;
   app.selectedId = null;
-  renderAll();
+  renderAll(true);
 }
 
 function undo() {
@@ -117,12 +117,12 @@ function redo() {
 
 let viewer;
 
-function renderAll() {
+function renderAll(forceRefit = false) {
   const s = app.state;
   if (app.selectedId && !s.instances.some((i) => i.id === app.selectedId && i.unitId)) app.selectedId = null;
   if (!s.units.some((u) => u.id === app.activeUnitId)) app.activeUnitId = s.units[0]?.id ?? null;
   app.status = M.computeStatus(s);
-  viewer.sync(s, app.status, app.selectedId, app.activeUnitId);
+  viewer.sync(s, app.status, app.selectedId, app.activeUnitId, forceRefit);
   renderToolbar();
   renderSettings();
   renderUnits();
@@ -735,6 +735,13 @@ function wire() {
 }
 
 function onKey(e) {
+  if (e.key === 'Escape' && e.target.closest?.('#selection')) {
+    e.target.blur();
+    e.preventDefault();
+    app.selectedId = null;
+    renderAll();
+    return;
+  }
   if (e.target.closest && e.target.closest('input, select, textarea, dialog, [contenteditable]')) return;
   const mod = e.ctrlKey || e.metaKey;
   const key = e.key.toLowerCase();

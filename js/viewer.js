@@ -100,11 +100,12 @@ export class Viewer {
 
   // ------------------------------------------------------------- sync ----
 
-  sync(state, status, selectedId, activeUnitId) {
+  sync(state, status, selectedId, activeUnitId, forceRefit = false) {
     this.state = state;
     const layoutKey = JSON.stringify(state.units.map((u) => [u.id, u.L, u.B, u.H]));
     const layoutChanged = layoutKey !== this.layoutKey;
-    const direction = layoutChanged && this.layoutKey !== null
+    const refit = forceRefit || layoutChanged;
+    const direction = refit && this.layoutKey !== null
       ? this.camera.position.clone().sub(this.controls.target)
       : null;
     this.layoutKey = layoutKey;
@@ -193,7 +194,7 @@ export class Viewer {
     }
     this.pruneTextures();
 
-    if (layoutChanged) this.setView(this.view, null, direction);
+    if (refit) this.setView(this.view, null, direction);
     this.requestRender();
   }
 
@@ -359,7 +360,7 @@ export class Viewer {
     const radius = Math.max(1e-3, max.clone().sub(min).length() / 2);
     const vfov = THREE.MathUtils.degToRad(this.camera.fov);
     const hfov = 2 * Math.atan(Math.tan(vfov / 2) * this.camera.aspect);
-    const dist = (radius / Math.sin(Math.min(vfov, hfov) / 2)) * 0.9;
+    const dist = (radius / Math.sin(Math.min(vfov, hfov) / 2)) * 1.05;
     const dir = direction?.lengthSq() > 1e-12
       ? direction.clone().normalize()
       : new THREE.Vector3(...VIEW_DIRS[view]).normalize();
