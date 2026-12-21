@@ -1,0 +1,155 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as G from '../js/geometry.js';
+
+const box = (x, y, z, sx, sy, sz) => ({ x, y, z, sx, sy, sz });
+const unit = { L: 100, B: 50, H: 100 };
+
+test('sizeFor maps [L, B, H] through the orientation', () => {
+  assert.deepEqual(G.sizeFor([10, 20, 30], G.DEFAULT_PERM), [10, 30, 20]);
+  assert.deepEqual(G.sizeFor([10, 20, 30], [2, 0, 1]), [30, 10, 20]);
+});
+
+test('turn keeps height; tips change it; repeated rotation returns to start', () => {
+  const dims = [10, 20, 30];
+  const p = [...G.DEFAULT_PERM];
+  const turned = G.turnPerm(p);
+  assert.deepEqual(G.sizeFor(dims, turned), [20, 30, 10]);
+  assert.equal(G.sizeFor(dims, turned)[1], 30);
+  assert.ok(G.isUprightPerm(turned));
+  assert.ok(!G.isUprightPerm(G.tipForwardPerm(p)));
+  assert.ok(!G.isUprightPerm(G.tipSidewaysPerm(p)));
+  assert.deepEqual(G.turnPerm(G.turnPerm(p)), p);
+  assert.deepEqual(G.tipForwardPerm(G.tipForwardPerm(p)), p);
+  assert.deepEqual(G.tipSidewaysPerm(G.tipSidewaysPerm(p)), p);
+});
+
+test('rotations reach all six orientations', () => {
+  const seen = new Set();
+  const queue = [[...G.DEFAULT_PERM]];
+  while (queue.length) {
+    const p = queue.pop();
+    if (seen.has(p.join())) continue;
+    seen.add(p.join());
+    queue.push(G.turnPerm(p), G.tipForwardPerm(p), G.tipSidewaysPerm(p));
+  }
+  assert.equal(seen.size, 6);
+  assert.equal(G.permsFor(true).length, 2);
+  assert.equal(G.permsFor(false).length, 6);
+});
+
+test('touching boxes do not overlap; intersecting ones do', () => {
+  assert.equal(G.boxesOverlap(box(0, 0, 0, 10, 10, 10), box(10, 0, 0, 10, 10, 10)), false);
+  assert.equal(G.boxesOverlap(box(0, 0, 0, 10, 10, 10), box(0, 10, 0, 10, 10, 10)), false);
+  assert.equal(G.boxesOverlap(box(0, 0, 0, 10, 10, 10), box(9.5, 9.5, 9.5, 10, 10, 10)), true);
+  assert.equal(G.boxesOverlap(box(0, 0, 0, 10, 10, 10), box(2, 2, 2, 1, 1, 1)), true);
+});
+
+test('outOfBoundsAxes names every broken dimension', () => {
+  assert.deepEqual(G.outOfBoundsAxes(box(0, 0, 0, 100, 100, 50), unit), []);
+  assert.deepEqual(G.outOfBoundsAxes(box(1, 0, 0, 100, 100, 50), unit), ['length']);
+  assert.deepEqual(G.outOfBoundsAxes(box(0, 1, 1, 10, 100, 50), unit), ['height', 'breadth']);
+  assert.deepEqual(G.outOfBoundsAxes(box(-1, -1, -1, 10, 10, 10), unit), ['length', 'height', 'breadth']);
+  // floating point sums that land on the wall are inside
+  assert.deepEqual(G.outOfBoundsAxes(box(0.1 + 0.2, 0, 0, 99.7, 10, 10), unit), []);
+});
+
+test('supportRatio measures how much of the base rests on something', () => {
+  const base = box(0, 0, 0, 10, 10, 10);
+  assert.equal(G.supportRatio(box(0, 0, 0, 10, 10, 10), []), 1);
+  assert.equal(G.supportRatio(box(0, 10, 0, 10, 10, 10), [base]), 1);
+  assert.equal(G.supportRatio(box(5, 10, 0, 10, 10, 10), [base]), 0.5);
+  assert.equal(G.supportRatio(box(0, 20, 0, 10, 10, 10), [base]), 0);
+});
+
+test('settle drops boxes onto what is below them', () => {
+  const a = box(0, 0, 0, 10, 10, 10);
+  const b = box(0, 50, 0, 10, 5, 10); // floating above a
+  const c = box(30, 40, 0, 10, 10, 10); // floating above nothing
+  G.settle([b, a, c]);
+  assert.equal(a.y, 0);
+  assert.equal(b.y, 10);
+  assert.equal(c.y, 0);
+});
+
+test('settle never stacks boxes that collide at the same level', () => {
+  const a = box(0, 0, 0, 10, 10, 10);
+  const b = box(5, 0, 0, 10, 10, 10);
+  G.settle([a, b]);
+  assert.equal(a.y, 0);
+  assert.equal(b.y, 0);
+  assert.ok(G.boxesOverlap(a, b));
+});
+
+test('settle lets a stack ride down when its support drops', () => {
+  const a = box(0, 0, 0, 10, 20, 10);
+  const b = box(0, 20, 0, 10, 10, 10);
+  a.sy = 5; // e.g. the bottom box was tipped over and is now shorter
+  G.settle([a, b]);
+  assert.equal(b.y, 5);
+});
+
+test('findSpot fills from the back wall, floor first, and reports full', () => {
+  const u = { L: 100, B: 100, H: 50 };
+  const opts = [{ perm: [0, 2, 1], size: [50, 50, 50] }];
+  const placed = [];
+  for (let k = 0; k < 4; k++) {
+    const spot = G.findSpot(u, opts, placed);
+    assert.ok(spot, `box ${k} should fit`);
+    const b = box(spot.x, spot.y, spot.z, 50, 50, 50);
+    for (const o of placed) assert.equal(G.boxesOverlap(b, o), false);
+    assert.deepEqual(G.outOfBoundsAxes(b, u), []);
+    placed.push(b);
+  }
+  assert.deepEqual(placed.map((b) => [b.x, b.z]), [[0, 0], [50, 0], [0, 50], [50, 50]]);
+  assert.equal(G.findSpot(u, opts, placed), null);
+});
+
+test('findSpot stacks when the floor is full and respects the ceiling', () => {
+  const u = { L: 50, B: 50, H: 100 };
+  const opts = [{ perm: [0, 2, 1], size: [50, 50, 50] }];
+  const first = G.findSpot(u, opts, []);
+  const b1 = box(first.x, first.y, first.z, 50, 50, 50);
+  const second = G.findSpot(u, opts, [b1]);
+  assert.deepEqual([second.x, second.y, second.z], [0, 50, 0]);
+  const b2 = box(0, 50, 0, 50, 50, 50);
+  assert.equal(G.findSpot(u, opts, [b1, b2]), null);
+});
+
+test('findSpot tries other orientations when needed', () => {
+  const u = { L: 30, B: 100, H: 100 };
+  const opts = [
+    { perm: [0, 2, 1], size: [100, 10, 30] }, // too long as is
+    { perm: [1, 2, 0], size: [30, 10, 100] }, // fits once turned
+  ];
+  const spot = G.findSpot(u, opts, []);
+  assert.deepEqual(spot.perm, [1, 2, 0]);
+});
+
+test('findSpot refuses poorly supported spots', () => {
+  const u = { L: 100, B: 10, H: 100 };
+  const small = box(0, 0, 0, 10, 10, 10);
+  const opts = [{ perm: [0, 2, 1], size: [90, 10, 10] }];
+  // On the floor next to the small box is free and fully supported.
+  const spot = G.findSpot(u, opts, [small]);
+  assert.deepEqual([spot.x, spot.y], [10, 0]);
+  // A 100-long plank can only go on top of the small box, with 10% support.
+  const plank = [{ perm: [0, 2, 1], size: [100, 10, 10] }];
+  assert.equal(G.findSpot(u, plank, [small]), null);
+});
+
+test('snapAxis prefers nearby edges, else the grid', () => {
+  assert.equal(G.snapAxis(48.7, [50], 2, 1), 50);
+  assert.equal(G.snapAxis(40.4, [50], 2, 1), 40);
+  assert.equal(G.snapAxis(40.4, [], 2, 0), 40.4);
+  assert.equal(G.snapAxis(0.1 + 0.2, [], 0, 0.1), 0.3);
+});
+
+test('findSpot slides boxes in underneath an overhang', () => {
+  const u = { L: 50, B: 100, H: 100 };
+  const shelf = box(0, 0, 0, 50, 80, 30);
+  const overhang = box(0, 80, 0, 50, 10, 40); // sticks out 10 past the shelf
+  const opts = [{ perm: [0, 2, 1], size: [50, 30, 30] }];
+  const spot = G.findSpot(u, opts, [shelf, overhang]);
+  assert.deepEqual([spot.x, spot.y, spot.z], [0, 0, 30]);
+});

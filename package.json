@@ -1,0 +1,11 @@
+{
+  "name": "storage-unit-planner",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Browser app to plan how items stack inside storage units, in 3D.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test \"test/**/*.test.js\"",
+    "start": "python3 -m http.server 8000"
+  }
+}
