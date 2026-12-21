@@ -185,6 +185,7 @@ export class Viewer {
         this.instViews.delete(id);
       }
     }
+    this.pruneTextures();
 
     if (!this.fitted && state.units.length) {
       this.fitted = true;
@@ -322,6 +323,21 @@ export class Viewer {
     return tex;
   }
 
+  pruneTextures() {
+    const used = new Set();
+    for (const v of this.instViews.values()) {
+      for (const material of v.mesh.material) {
+        if (material.map) used.add(material.map);
+      }
+    }
+    for (const [key, texture] of this.textures) {
+      if (!used.has(texture)) {
+        texture.dispose();
+        this.textures.delete(key);
+      }
+    }
+  }
+
   // ----------------------------------------------------------- camera ----
 
   /** view: '3d' | 'top' | 'front' | 'side'; unitId limits the framing to one unit. */
@@ -415,13 +431,20 @@ export class Viewer {
     this.h.onDragMove(p.hitId, lay.id, minX - lay.ox, minZ);
   }
 
+  cancelPointer() {
+    const p = this.pointer;
+    this.pointer = null;
+    this.controls.enabled = true;
+    if (p?.hitId) {
+      try { this.renderer.domElement.releasePointerCapture(p.id); } catch { /* not captured */ }
+    }
+  }
+
   onPointerUp(e, cancelled = false) {
     const p = this.pointer;
     if (!p || e.pointerId !== p.id) return;
-    this.pointer = null;
-    this.controls.enabled = true;
+    this.cancelPointer();
     if (p.hitId) {
-      try { this.renderer.domElement.releasePointerCapture(e.pointerId); } catch { /* not captured */ }
       if (p.moved) this.h.onDragEnd(p.hitId);
     } else if (!p.moved && !cancelled && e.button === 0) {
       this.h.onSelect(null);

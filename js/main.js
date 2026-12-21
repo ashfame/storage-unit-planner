@@ -89,6 +89,9 @@ function commit(mutate) {
 }
 
 function replaceState(next) {
+  app.drag = null;
+  document.body.classList.remove('dragging');
+  viewer.cancelPointer();
   app.state = next;
   app.selectedId = null;
   renderAll();
@@ -701,7 +704,12 @@ function wire() {
   window.addEventListener('keydown', onKey);
   window.addEventListener('storage', (e) => {
     if (e.key === STORAGE_KEY && e.newValue) {
-      try { replaceState(M.sanitizeState(JSON.parse(e.newValue))); } catch { /* ignore */ }
+      try {
+        const next = M.sanitizeState(JSON.parse(e.newValue));
+        app.past = [];
+        app.future = [];
+        replaceState(next);
+      } catch { /* ignore */ }
     }
   });
 }
@@ -746,7 +754,7 @@ try {
 } catch (err) {
   console.error(err);
   // No WebGL: keep the planner usable (lists, dialogs, import/export) and say why the 3D view is empty.
-  viewer = { view: '3d', sync() {}, setView() {} };
+  viewer = { view: '3d', sync() {}, setView() {}, cancelPointer() {} };
   $('#noWebgl').hidden = false;
 }
 wire();
