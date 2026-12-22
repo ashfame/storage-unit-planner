@@ -56,6 +56,7 @@ export class Viewer {
     this.textures = new Map();
     this.view = '3d';
     this.layoutKey = null;
+    this.selectedKey = null;
     this.pointer = null;
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -261,6 +262,14 @@ export class Viewer {
       this.refitPending = false;
       this.setView(this.view, null, direction);
     }
+    const sel = entries.find((e) => e.inst.id === selectedId);
+    const selectedKey = sel ? JSON.stringify([
+      selectedId, sel.box.sx, sel.box.sy, sel.box.sz,
+      slotOf.has(sel.inst.unitId) ? [sel.inst.unitId, sel.wx, sel.wy, sel.wz] : null,
+    ]) : null;
+    const selectedChanged = selectedKey !== this.selectedKey;
+    this.selectedKey = selectedKey;
+    if (selectedChanged && !this.pointer) this.refitIfOutsideFrame(selectedId);
     this.requestRender();
   }
 
