@@ -436,7 +436,7 @@ function finiteOr(v, d) {
  */
 export function sanitizeState(raw) {
   const isObject = raw && typeof raw === 'object';
-  const isV2 = isObject && (Array.isArray(raw.layouts) || raw.version === 2);
+  const isV2 = isObject && Array.isArray(raw.layouts);
   if (!isObject || !Array.isArray(raw.items) || (!isV2 && !Array.isArray(raw.units))) {
     throw new Error('This is not a Storage Unit Planner file');
   }
@@ -459,8 +459,18 @@ export function sanitizeState(raw) {
   // Units first, then items, then instances: the same order (and so the same
   // first error message) as version 1 files always had.
   const rawLayouts = isV2
-    ? (Array.isArray(raw.layouts) ? raw.layouts : [])
+    ? raw.layouts
     : [{ label: 'Layout 1', units: raw.units, instances: raw.instances }];
+  if (!rawLayouts.length) throw new Error('A version 2 plan must contain at least one layout');
+  if (isV2) {
+    rawLayouts.forEach((layout, n) => {
+      const name = layout && typeof layout === 'object' && typeof layout.label === 'string' && layout.label.trim()
+        ? `"${layout.label.trim()}"` : `#${n + 1}`;
+      if (!layout || typeof layout !== 'object' || !Array.isArray(layout.units) || !Array.isArray(layout.instances)) {
+        throw new Error(`Layout ${name} is invalid`);
+      }
+    });
+  }
   const layoutIdMap = new Map();
   const unitIdMaps = []; // per layout: unit id in the file -> id kept here
   const layouts = rawLayouts.map((l, n) => {
@@ -473,7 +483,7 @@ export function sanitizeState(raw) {
     };
     if (typeof l.id === 'string' && !layoutIdMap.has(l.id)) layoutIdMap.set(l.id, layout.id);
     const unitIdMap = new Map();
-    (Array.isArray(l.units) ? l.units : []).forEach((u, k) => {
+    l.units.forEach((u, k) => {
       if (!u || typeof u !== 'object') throw new Error(`Storage unit #${k + 1} is invalid`);
       const name = `Storage unit "${u.label ?? k + 1}"`;
       const unit = {
@@ -512,7 +522,8 @@ export function sanitizeState(raw) {
     const layout = layouts[n];
     // An instance may only sit in a unit of its own layout.
     const unitIdMap = unitIdMaps[n];
-    for (const x of Array.isArray(l.instances) ? l.instances : []) {
+    const rawInstances = isV2 ? l.instances : (Array.isArray(l.instances) ? l.instances : []);
+    for (const x of rawInstances) {
       if (!x || typeof x !== 'object') continue;
       const item = itemIdMap.get(x.itemId);
       if (!item) continue;
@@ -529,7 +540,7 @@ export function sanitizeState(raw) {
       layout.instances.push(inst);
     }
   });
-  if (layouts.length) s.layouts = layouts; // otherwise keep emptyState's single empty layout
+  s.layouts = layouts;
   s.activeLayoutId = layoutIdMap.get(raw.activeLayoutId) ?? s.layouts[0].id;
   for (const item of s.items) syncQuantity(s, item);
   return s;

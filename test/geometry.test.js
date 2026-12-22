@@ -19,6 +19,9 @@ test('resolveDraggedPosition keeps snaps inside scene bounds and the assigned sl
   const raw = { x: 90, z: 93 };
   const size = { sx: 10, sz: 10 };
 
+  assert.equal(G.slotAt(slots, 30, raw.x + size.sx / 2).id, 'a');
+  assert.ok(raw.x >= bounds.x0 && raw.x + size.sx <= bounds.x1);
+  assert.ok(raw.z >= bounds.z0 && raw.z + size.sz <= bounds.z1);
   assert.equal(G.slotAt(slots, 30, 205).id, 'b');
   assert.deepEqual(G.resolveDraggedPosition(slots, 30, bounds, 'a', raw, { x: 200, z: 100 }, size), raw);
   assert.deepEqual(G.resolveDraggedPosition(slots, 30, bounds, 'a', raw, { x: 80, z: 100 }, size), { x: 80, z: 93 });

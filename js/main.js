@@ -18,7 +18,7 @@ const app = {
   past: [],
   future: [],
   status: null,
-  drag: null, // { id, before, last: { unitId, x, z } }
+  drag: null, // { id, before }
   saveWarned: false,
 };
 
@@ -431,13 +431,12 @@ const handlers = {
     renderAll();
   },
   onDragStart(id) {
-    app.drag = { id, before: JSON.stringify(app.state), last: null };
+    app.drag = { id, before: JSON.stringify(app.state) };
     $('#tooltip').hidden = true;
     document.body.classList.add('dragging');
   },
   onDragMove(id, unitId, x, z) {
     if (!app.drag) return;
-    app.drag.last = { unitId, x, z };
     applyDrag(id, unitId, x, z);
     renderLive();
   },
@@ -484,11 +483,9 @@ function rotateSelected(kind) {
     return;
   }
   if (app.drag) {
-    // Rotating mid-drag: re-run the drag step with the new footprint.
     inst.perm = next;
-    const l = app.drag.last;
-    if (l) applyDrag(inst.id, l.unitId, l.x, l.z);
     renderLive();
+    viewer.replayDrag();
     return;
   }
   commit(() => { inst.perm = next; });
@@ -974,7 +971,7 @@ try {
 } catch (err) {
   console.error(err);
   // No WebGL: keep the planner usable (lists, dialogs, import/export) and say why the 3D view is empty.
-  viewer = { view: '3d', sync() {}, setView() {}, cancelPointer() {} };
+  viewer = { view: '3d', sync() {}, setView() {}, cancelPointer() {}, replayDrag() {} };
   $('#noWebgl').hidden = false;
 }
 wire();

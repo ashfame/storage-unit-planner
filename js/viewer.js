@@ -624,16 +624,24 @@ export class Viewer {
       if (p.hitId) this.h.onDragStart(p.hitId);
     }
     if (!p.hitId) return;
+    p.clientX = e.clientX;
+    p.clientY = e.clientY;
+    this.moveDrag(e.clientX, e.clientY);
+  }
+
+  moveDrag(clientX, clientY) {
+    const p = this.pointer;
+    if (!p?.hitId) return false;
     const v = this.instViews.get(p.hitId);
-    if (!v) return;
-    this.raycaster.setFromCamera(this.ndc(e), this.camera);
+    if (!v) return false;
+    this.raycaster.setFromCamera(this.ndc({ clientX, clientY }), this.camera);
     const hitPoint = new THREE.Vector3();
-    if (!this.raycaster.ray.intersectPlane(p.plane, hitPoint)) return;
+    if (!this.raycaster.ray.intersectPlane(p.plane, hitPoint)) return false;
     // Nothing may leave the framed scene when grazing-angle rays produce very
     // distant intersections.
     const { sx, sz } = v.box;
     const b = this.bounds;
-    if (!b) return;
+    if (!b) return false;
     const minX = clamp(hitPoint.x + p.offX, b.x0, b.x1 - sx);
     const minZ = clamp(hitPoint.z + p.offZ, b.z0, b.z1 - sz);
     const slot = this.slotAt(minX + sx / 2);
@@ -646,6 +654,13 @@ export class Viewer {
       p.stagePos = { x: minX, z: minZ };
       this.h.onDragMove(p.hitId, null, 0, 0);
     }
+    return true;
+  }
+
+  replayDrag() {
+    const p = this.pointer;
+    if (!p?.moved || p.clientX == null || p.clientY == null) return false;
+    return this.moveDrag(p.clientX, p.clientY);
   }
 
   cancelPointer() {

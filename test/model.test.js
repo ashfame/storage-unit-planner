@@ -492,7 +492,7 @@ test('sanitizeState rejects garbage and repairs inconsistencies', () => {
   assert.equal(new Set(inst.map((i) => i.id)).size, 3, 'ids are unique');
 });
 
-test('sanitizeState repairs version 2 layouts', () => {
+test('sanitizeState repairs valid version 2 layouts and rejects invalid shapes', () => {
   const item = { id: 'i1', label: 'I', L: 1, B: 1, H: 1, qty: 2, color: '#123456', upright: false };
   const unit = (id) => ({ id, label: id, L: 10, B: 10, H: 10 });
   const s = M.sanitizeState({
@@ -519,15 +519,23 @@ test('sanitizeState repairs version 2 layouts', () => {
   assert.notEqual(b.units[1].id, 'ua', 'a repeated unit id is replaced');
   assert.equal(new Set(allIds(s)).size, allIds(s).length, 'ids are unique across the plan');
 
-  const active = M.sanitizeState({ version: 2, items: [], layouts: [{ id: 'a' }, { id: 'b' }], activeLayoutId: 'b' });
+  const active = M.sanitizeState({
+    version: 2,
+    items: [],
+    layouts: [
+      { id: 'a', units: [], instances: [] },
+      { id: 'b', units: [], instances: [] },
+    ],
+    activeLayoutId: 'b',
+  });
   assert.equal(active.activeLayoutId, 'b');
   assert.deepEqual(active.layouts.map((l) => l.label), ['Layout 1', 'Layout 2']);
 
-  for (const layouts of [[], undefined]) {
-    const empty = M.sanitizeState({ version: 2, items: [item], layouts, activeLayoutId: 'x' });
-    assert.equal(empty.layouts.length, 1, 'an empty layouts list gets one empty layout');
-    assert.equal(empty.activeLayoutId, empty.layouts[0].id);
-    assert.deepEqual(empty.layouts[0].units, []);
-    assert.equal(empty.layouts[0].instances.length, 2);
-  }
+  assert.throws(() => M.sanitizeState({ version: 2, items: [item] }), /not a Storage Unit Planner file/);
+  assert.throws(() => M.sanitizeState({ version: 2, items: [item], layouts: [] }), /at least one layout/);
+  assert.throws(() => M.sanitizeState({ version: 2, items: [item], layouts: [null] }), /Layout #1 is invalid/);
+  assert.throws(() => M.sanitizeState({ version: 2, items: [item], layouts: [{ label: 'No instances', units: [] }] }),
+    /Layout "No instances" is invalid/);
+  assert.throws(() => M.sanitizeState({ version: 2, items: [item], layouts: [{ label: 'No units', instances: [] }] }),
+    /Layout "No units" is invalid/);
 });
