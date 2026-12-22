@@ -44,6 +44,7 @@ export class Viewer {
     this.area = null; // Not placed area: { x0, x1, z1, margin, top, count }
     this.bounds = null; // units + Not placed area, in world coordinates
     this.framed = null; // this.bounds as of the last whole-scene framing
+    this.frame = null;
     this.viewSet = false;
     this.refitPending = false;
     this.gap = 0;
@@ -368,6 +369,16 @@ export class Viewer {
     return b.x0 < f.x0 - eps || b.x1 > f.x1 + eps || b.z0 < f.z0 - eps || b.z1 > f.z1 + eps || b.y1 > f.y1 + eps;
   }
 
+  clampPosition(unitId, x, z, sx, sz) {
+    const slot = this.slots.find((s) => s.id === unitId);
+    const b = this.bounds;
+    if (!slot || !b) return { x, z };
+    return {
+      x: clamp(slot.ox + x, b.x0, b.x1 - sx) - slot.ox,
+      z: clamp(z, b.z0, b.z1 - sz),
+    };
+  }
+
   buildUnit(u, slot, active, lengthUnit, maxDim) {
     const g = new THREE.Group();
     g.position.set(slot.ox, 0, 0);
@@ -538,6 +549,7 @@ export class Viewer {
       }
     }
     if (!b) b = { x0: 0, x1: 100, z0: 0, z1: 100, y1: 100 };
+    this.frame = { ...b };
     const min = new THREE.Vector3(b.x0, 0, b.z0);
     const max = new THREE.Vector3(b.x1, b.y1, b.z1);
     const center = min.clone().add(max).multiplyScalar(0.5);
@@ -556,6 +568,19 @@ export class Viewer {
     this.controls.update();
     this.viewSet = true;
     this.requestRender();
+  }
+
+  refitIfOutsideFrame(id) {
+    const v = this.instViews.get(id);
+    const f = this.frame;
+    if (!v || !f) return;
+    const eps = this.maxDim * 1e-6;
+    const outside = v.wx < f.x0 - eps || v.wx + v.box.sx > f.x1 + eps
+      || v.wz < f.z0 - eps || v.wz + v.box.sz > f.z1 + eps
+      || v.box.y < -eps || v.box.y + v.box.sy > f.y1 + eps;
+    if (!outside) return;
+    const direction = this.camera.position.clone().sub(this.controls.target);
+    this.setView(this.view, null, direction);
   }
 
   // ---------------------------------------------------------- pointer ----
@@ -644,7 +669,10 @@ export class Viewer {
     if (!p || e.pointerId !== p.id) return;
     this.cancelPointer();
     if (p.hitId) {
-      if (p.moved) this.h.onDragEnd(p.hitId);
+      if (p.moved) {
+        this.h.onDragEnd(p.hitId);
+        this.refitIfOutsideFrame(p.hitId);
+      }
     } else if (!p.moved && !cancelled && e.button === 0) {
       this.h.onSelect(null);
     }
