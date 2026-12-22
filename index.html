@@ -52,6 +52,15 @@
 
       <section class="panel">
         <div class="panel-head">
+          <h2>Layouts</h2>
+          <button id="addLayoutBtn" class="primary">+ New layout</button>
+        </div>
+        <p class="hint">Alternative sets of storage units for the same items. Each layout keeps its own arrangement.</p>
+        <ul id="layoutList" class="list"></ul>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
           <h2>Storage units</h2>
           <button id="addUnitBtn" class="primary">+ Add unit</button>
         </div>
@@ -70,11 +79,14 @@
       <details id="help" class="help">
         <summary>How to use</summary>
         <ul>
+          <li><b>Layouts</b> are alternative sets of storage units (say “Unit A + Unit B” vs “Unit C + Unit D”) for the same list of items. Each layout keeps its own item positions — click one to switch.</li>
           <li><b>Drag</b> an item to move it — across units too. With gravity on it lands on top of whatever is under it.</li>
+          <li>Items not in any unit wait in the <b>Not placed</b> area next to the units. Drag them into a unit, or drag an item onto that area to take it out.</li>
+          <li><b>Place 1</b> / <b>Place all</b> / <b>Auto-pack</b> look for free spots. When there is no room, the items stay in the Not placed area.</li>
           <li><b>Drag empty space</b> to orbit, <b>right-drag</b> to pan, <b>scroll</b> to zoom.</li>
           <li><kbd>R</kbd> turn · <kbd>T</kbd> tip forward · <kbd>F</kbd> tip sideways (works mid-drag too)</li>
           <li><kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> nudge by one grid step (<kbd>Shift</kbd> ×10) · <kbd>PgUp</kbd>/<kbd>PgDn</kbd> up/down when gravity is off</li>
-          <li><kbd>Del</kbd> take out · <kbd>Esc</kbd> deselect · <kbd>Ctrl</kbd>+<kbd>Z</kbd> undo · <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> redo</li>
+          <li><kbd>Del</kbd> take out (to the Not placed area) · <kbd>Esc</kbd> deselect · <kbd>Ctrl</kbd>+<kbd>Z</kbd> undo · <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> redo</li>
           <li><span class="legend-chip error"></span> Red = breaks the unit’s dimensions or overlaps another item. <span class="legend-chip warn"></span> Amber stripes = resting on less than half its base.</li>
           <li>Length = left→right, Breadth = back→front (door), Height = floor→ceiling. Your plan is saved in this browser; use Export to back it up.</li>
         </ul>
@@ -96,13 +108,25 @@
         <p><b>The 3D view could not start.</b><br>This browser has WebGL turned off or unsupported.<br>Try a current Chrome, Firefox, Edge or Safari, or enable hardware acceleration.</p>
       </div>
       <div id="emptyHint" class="empty-hint" hidden>
-        <p>Start by adding a storage unit.</p>
+        <p>This layout has no storage units yet.</p>
         <button id="emptyAddUnit" class="primary">+ Add storage unit</button>
       </div>
     </main>
   </div>
 
   <div id="toasts" class="toasts" aria-live="polite"></div>
+
+  <dialog id="layoutDialog">
+    <form>
+      <h2>New layout</h2>
+      <label>Label <input name="label" maxlength="60" required></label>
+      <label class="check copy-row"><input name="copy" type="checkbox"> Copy the current layout’s units and positions</label>
+      <div class="dialog-actions">
+        <button type="button" data-cancel>Cancel</button>
+        <button type="submit" class="primary">Create layout</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="unitDialog">
     <form>

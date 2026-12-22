@@ -3,7 +3,15 @@
 A browser app for planning how your things stack inside storage units, in 3D.
 
 - Define **storage units** by label and inside dimensions (Length × Breadth × Height).
-- Add **items** one by one with their dimensions and a quantity.
+- Add **items** one by one with their dimensions and a quantity. The item list is shared
+  by the whole plan.
+- Compare options with **layouts**: each layout is its own set of storage units (say
+  "Unit A + Unit B" vs "Unit C + Unit D") with its own arrangement of the same items.
+  Click a layout to switch; both arrangements are kept. Layouts can be created empty,
+  duplicated, renamed and deleted.
+- Items that are in no unit wait in the **Not placed** area on the floor next to the
+  units, so nothing ever disappears from view. Drag them into a unit, or drag an item
+  onto the area to take it out.
 - **Drag** items around in 3D, across units too. With gravity on, an item dropped
   over another one lands on top of it.
 - **Turn** (`R`), **tip forward** (`T`) or **tip sideways** (`F`) the selected item;
@@ -11,12 +19,15 @@ A browser app for planning how your things stack inside storage units, in 3D.
 - Anything that sticks out of its unit or overlaps another item is shown in
   **red**, with the reason, and counted in the sidebar. Items resting on less than half
   of their base get **amber stripes**.
-- **Place 1 / Place all / Auto-pack everything** find free, well-supported spots for you.
-  They fill from the back wall forwards, floor to ceiling. When there is no room left,
-  Place 1 puts the item in the back-left corner of the floor, marked red, and Place all
-  stops and tells you how many it placed.
-- Undo/redo (`Ctrl+Z` / `Ctrl+Shift+Z`). The plan is saved in your browser. Use
-  Export/Import (JSON) to back it up or move it to another device.
+- **Place 1 / Place all / Auto-pack everything** find free, well-supported spots for you
+  in the current layout. They fill from the back wall forwards, floor to ceiling. When
+  there is no room left, the items stay in the Not placed area: Place 1 selects the one
+  that did not fit, Place all stops and tells you how many it placed, and Auto-pack tells
+  you how many it packed.
+- Undo/redo (`Ctrl+Z` / `Ctrl+Shift+Z`). Switching layouts is not an undo step. The plan
+  is saved in your browser (plans saved by older versions are picked up automatically).
+  Use Export/Import (JSON) to back it up or move it to another device; older exports
+  still import.
 
 Axes: Length runs left to right, Breadth runs from the back wall to the front (door),
 and Height runs from floor to ceiling. The unit selector (cm, in, …) is only a label:
@@ -32,7 +43,9 @@ numbers are never converted.
 | Nudge | Arrow keys (one grid step, `Shift` for ×10), `PgUp`/`PgDn` with gravity off |
 | Exact position | *From left / From back / From floor* fields in the selection panel |
 | Move to another unit | Drag it there, or use the *In* dropdown |
-| Take out of the unit | `Delete` |
+| Take out of the unit | `Delete`, drag it onto the *Not placed* area, or pick *Not placed* in the *In* dropdown |
+| Put a waiting item into a unit | Drag it from the *Not placed* area, or use the *In* dropdown |
+| Switch layout | Click it in the *Layouts* list |
 | Deselect | `Esc` |
 
 ## Development
@@ -45,8 +58,8 @@ npm test    # unit tests for the geometry, packing and data model (node --test)
 ```
 
 - `js/geometry.js`: orientations, collision and bounds checks, gravity, free-spot search
-- `js/model.js`: plan data, quantities, status (conflicts and warnings), import validation, sample plan
-- `js/viewer.js`: three.js scene and pointer interaction
+- `js/model.js`: plan data, layouts, quantities, status (conflicts and warnings), import validation and migration, sample plan
+- `js/viewer.js`: three.js scene (units and the Not placed area) and pointer interaction
 - `js/main.js`: UI, undo history, persistence and keyboard shortcuts
 
 The site deploys to GitHub Pages from the `main` branch root.

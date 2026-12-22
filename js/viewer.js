@@ -1,16 +1,21 @@
-// 3D view: draws the storage units and the placed items, and turns pointer
-// input into select / drag / hover callbacks. It owns no plan state — main.js
-// calls sync() with the current state after every change.
+// 3D view: draws the active layout's storage units with the items placed in
+// them, plus a "Not placed" area on the floor to the right of the units where
+// every item that is not in a unit waits, so nothing can go missing. It turns
+// pointer input into select / drag / hover callbacks. It owns no plan state —
+// main.js calls sync() with the current state after every change.
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { instanceBox, findItem } from './model.js';
+import { activeLayout, instanceBox, findItem } from './model.js';
 
 const BOX_GEO = new THREE.BoxGeometry(1, 1, 1);
 const EDGE_GEO = new THREE.EdgesGeometry(BOX_GEO);
 const ERROR_BG = '#ef4444';
 const ERROR_STRIPE = '#b91c1c';
 const WARN_STRIPE = '#f59e0b';
+const AREA_FLOOR = '#f4eadb';
+const AREA_LINE = '#b45309';
+const AREA_TEXT = '#92400e';
 const DRAG_THRESHOLD_PX = 4;
 const VIEW_DIRS = {
   '3d': [0.75, 0.62, 1],
@@ -23,17 +28,27 @@ export class Viewer {
   /**
    * handlers: {
    *   onSelect(instanceId | null), onDragStart(instanceId),
-   *   onDragMove(instanceId, unitId, x, z), onDragEnd(instanceId),
+   *   onDragMove(instanceId, unitId | null, x, z), onDragEnd(instanceId),
    *   onHover(instanceId | null, clientX, clientY),
    * }
+   * onDragMove with unitId null means the item is over the Not placed area
+   * (x and z are then 0 and meaningless).
    */
   constructor(container, handlers) {
     this.container = container;
     this.h = handlers;
     this.unitViews = new Map();
     this.instViews = new Map();
-    this.layout = [];
+    this.areaView = null;
+    this.slots = []; // the active layout's units side by side: { id, ox, L, B, H }
+    this.area = null; // Not placed area: { x0, x1, z1, margin, top, count }
+    this.bounds = null; // units + Not placed area, in world coordinates
+    this.framed = null; // this.bounds as of the last whole-scene framing
+    this.viewSet = false;
+    this.refitPending = false;
     this.gap = 0;
+    this.maxDim = 1;
+    this.maxB = 0;
     this.textures = new Map();
     this.view = '3d';
     this.layoutKey = null;
@@ -98,60 +113,93 @@ export class Viewer {
     });
   }
 
+  /** True while an item is being dragged (not while orbiting or just pressing). */
+  dragging() {
+    return !!(this.pointer?.moved && this.pointer.hitId);
+  }
+
   // ------------------------------------------------------------- sync ----
 
   sync(state, status, selectedId, activeUnitId, forceRefit = false) {
     this.state = state;
-    const layoutKey = JSON.stringify(state.units.map((u) => [u.id, u.L, u.B, u.H]));
-    const layoutChanged = layoutKey !== this.layoutKey;
-    const refit = forceRefit || layoutChanged;
-    const direction = refit && this.layoutKey !== null
-      ? this.camera.position.clone().sub(this.controls.target)
-      : null;
+    const layout = activeLayout(state);
+    const units = layout.units;
+    const lengthUnit = state.settings.lengthUnit;
+    // The layout id is part of the key so switching layouts always refits,
+    // even between layouts whose units happen to match.
+    const layoutKey = JSON.stringify([layout.id, units.map((u) => [u.id, u.L, u.B, u.H])]);
+    if (forceRefit || layoutKey !== this.layoutKey) this.refitPending = true;
     this.layoutKey = layoutKey;
-    const maxDim = Math.max(1, ...state.units.flatMap((u) => [u.L, u.B, u.H]));
+
+    // Gaps, labels and padding scale with the units; with no units, with the
+    // items, so the Not placed area is still drawn at a readable size.
+    const dims = units.length
+      ? units.flatMap((u) => [u.L, u.B, u.H])
+      : state.items.flatMap((i) => [i.L, i.B, i.H]);
+    const maxDim = Math.max(1, ...dims);
     this.maxDim = maxDim;
     this.gap = maxDim * 0.3;
     let ox = 0;
-    this.layout = state.units.map((u) => {
-      const lay = { id: u.id, ox, L: u.L, B: u.B, H: u.H };
+    this.slots = units.map((u) => {
+      const slot = { id: u.id, ox, L: u.L, B: u.B, H: u.H };
       ox += u.L + this.gap;
-      return lay;
+      return slot;
     });
-    const totalX = Math.max(ox - this.gap, 1);
-    const maxB = Math.max(1, ...state.units.map((u) => u.B));
-    this.ground.scale.set(totalX + maxDim * 4, maxB + maxDim * 4, 1);
-    this.ground.position.set(totalX / 2, -maxDim * 0.002, maxB / 2);
+    this.maxB = Math.max(0, ...units.map((u) => u.B));
 
     // Units
     const seenUnits = new Set();
-    for (const lay of this.layout) {
-      const u = state.units.find((x) => x.id === lay.id);
+    units.forEach((u, i) => {
+      const slot = this.slots[i];
       const active = u.id === activeUnitId;
-      const key = [u.L, u.B, u.H, u.label, lay.ox, active, state.settings.lengthUnit, maxDim].join('|');
+      const key = [u.L, u.B, u.H, u.label, slot.ox, active, lengthUnit, maxDim].join('|');
       let v = this.unitViews.get(u.id);
       if (!v || v.key !== key) {
-        if (v) this.disposeUnit(v);
-        v = this.buildUnit(u, lay, active, state.settings.lengthUnit, maxDim);
+        if (v) this.disposeGroup(v);
+        v = this.buildUnit(u, slot, active, lengthUnit, maxDim);
         v.key = key;
         this.unitViews.set(u.id, v);
       }
       seenUnits.add(u.id);
-    }
+    });
     for (const [id, v] of this.unitViews) {
-      if (!seenUnits.has(id)) { this.disposeUnit(v); this.unitViews.delete(id); }
+      if (!seenUnits.has(id)) { this.disposeGroup(v); this.unitViews.delete(id); }
     }
 
-    // Items
+    // Items: placed ones inside their unit, the rest in the Not placed area.
+    // An instance whose unit is not drawn counts as not placed, so it can
+    // never become invisible.
+    const slotOf = new Map(this.slots.map((s) => [s.id, s]));
+    const entries = [];
+    const staged = [];
+    for (const inst of layout.instances) {
+      const item = findItem(state, inst.itemId);
+      if (!item) continue;
+      const box = instanceBox(item, inst);
+      const slot = inst.unitId ? slotOf.get(inst.unitId) : undefined;
+      const e = { inst, item, box, wx: 0, wy: 0, wz: 0, look: 'ok' };
+      if (slot) {
+        e.wx = slot.ox + box.x;
+        e.wy = box.y;
+        e.wz = box.z;
+        e.look = status.errors.has(inst.id) ? 'error' : status.warnings.has(inst.id) ? 'warn' : 'ok';
+      } else {
+        staged.push(e);
+      }
+      entries.push(e);
+    }
+    this.layoutArea(state, staged);
+    this.syncArea();
+    this.bounds = this.sceneBounds();
+    const gb = this.bounds || { x0: 0, x1: 1, z0: 0, z1: 1 };
+    this.ground.scale.set(gb.x1 - gb.x0 + maxDim * 4, gb.z1 - gb.z0 + maxDim * 4, 1);
+    this.ground.position.set((gb.x0 + gb.x1) / 2, -maxDim * 0.002, (gb.z0 + gb.z1) / 2);
+
     const seen = new Set();
     this.selOutline.visible = false;
-    for (const inst of state.instances) {
-      const lay = this.layout.find((l) => l.id === inst.unitId);
-      const item = lay && findItem(state, inst.itemId);
-      if (!item) continue;
+    for (const e of entries) {
+      const { inst, item, box, look } = e;
       seen.add(inst.id);
-      const box = instanceBox(item, inst);
-      const look = status.errors.has(inst.id) ? 'error' : status.warnings.has(inst.id) ? 'warn' : 'ok';
       let v = this.instViews.get(inst.id);
       if (!v) {
         const mesh = new THREE.Mesh(BOX_GEO, []);
@@ -162,8 +210,11 @@ export class Viewer {
         v = { mesh, edges, key: '' };
         this.instViews.set(inst.id, v);
       }
+      // World position of the box's min corner as drawn: drag offsets are
+      // measured from it, so staged items drag exactly like placed ones.
       v.box = box;
-      v.ox = lay.ox;
+      v.wx = e.wx;
+      v.wz = e.wz;
       const matKey = [item.color, item.label, box.sx, box.sy, box.sz, look].join('|');
       if (v.key !== matKey) {
         v.mesh.material.forEach((m) => m.dispose());
@@ -174,11 +225,11 @@ export class Viewer {
       // Draw a hair smaller than the real size so neighbours stay distinct.
       const k = 0.996;
       v.mesh.scale.set(box.sx * k, box.sy * k, box.sz * k);
-      v.mesh.position.set(lay.ox + box.x + box.sx / 2, box.y + box.sy / 2, box.z + box.sz / 2);
+      v.mesh.position.set(e.wx + box.sx / 2, e.wy + box.sy / 2, e.wz + box.sz / 2);
       const selected = inst.id === selectedId;
       for (const m of v.mesh.material) m.emissive.set(selected ? '#262626' : '#000000');
       if (selected) {
-        const pad = this.maxDim * 0.006;
+        const pad = maxDim * 0.006;
         this.selOutline.visible = true;
         this.selOutline.scale.set(box.sx + pad, box.sy + pad, box.sz + pad);
         this.selOutline.position.copy(v.mesh.position);
@@ -194,13 +245,131 @@ export class Viewer {
     }
     this.pruneTextures();
 
-    if (refit) this.setView(this.view, null, direction);
+    // Refit on request, on a new unit layout, or when the Not placed area
+    // outgrew the last framing (so a taken-out item is always in view) — but
+    // never under a dragged item; a pending refit waits for the drag to end.
+    if (!this.dragging() && (this.refitPending || this.grewSinceFramed())) {
+      const direction = this.viewSet ? this.camera.position.clone().sub(this.controls.target) : null;
+      this.refitPending = false;
+      this.setView(this.view, null, direction);
+    }
     this.requestRender();
   }
 
-  buildUnit(u, lay, active, lengthUnit, maxDim) {
+  /**
+   * Position the staged (not placed) entries in the Not placed area and set
+   * this.area. The area starts one gap right of the last unit (x = 0 without
+   * units). A staged item being dragged over the area follows the cursor
+   * instead and is left out of the packing until the drag ends.
+   */
+  layoutArea(state, staged) {
+    if (!state.items.length && !staged.length) { this.area = null; return; }
+    const pad = this.maxDim * 0.03;
+    const depth = Math.max(this.maxB, this.maxDim * 0.4, ...staged.map((e) => e.box.sz));
+    const p = this.dragging() ? this.pointer : null;
+    const follow = p?.stagePos ? staged.find((e) => e.inst.id === p.hitId) : undefined;
+    const packed = staged.filter((e) => e !== follow);
+    const { pos, width } = packColumns(packed.map((e) => e.box), depth, pad);
+    const x0 = this.slots.length ? this.unitsEnd() + this.gap : 0;
+    packed.forEach((e, k) => { e.wx = x0 + pos[k].x; e.wz = pos[k].z; });
+    if (follow) { follow.wx = p.stagePos.x; follow.wz = p.stagePos.z; }
+    this.area = {
+      x0,
+      x1: x0 + Math.max(width, depth * 0.5, this.maxDim * 0.25),
+      z1: depth,
+      margin: pad,
+      top: Math.max(0, ...packed.map((e) => e.box.sy)),
+      count: staged.length,
+    };
+  }
+
+  /** Right edge of the last unit (0 without units). */
+  unitsEnd() {
+    const last = this.slots[this.slots.length - 1];
+    return last ? last.ox + last.L : 0;
+  }
+
+  syncArea() {
+    const a = this.area;
+    const key = a ? [a.x0, a.x1, a.z1, a.margin, a.top, a.count, this.maxDim].join('|') : null;
+    if ((this.areaView?.key ?? null) === key) return;
+    if (this.areaView) this.disposeGroup(this.areaView);
+    this.areaView = a ? this.buildArea(a, this.maxDim) : null;
+    if (this.areaView) this.areaView.key = key;
+  }
+
+  buildArea(a, maxDim) {
     const g = new THREE.Group();
-    g.position.set(lay.ox, 0, 0);
+    const m = a.margin;
+    const x0 = a.x0 - m;
+    const x1 = a.x1 + m;
+    const z0 = -m;
+    const z1 = a.z1 + m;
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(x1 - x0, z1 - z0),
+      new THREE.MeshLambertMaterial({ color: AREA_FLOOR }),
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.set((x0 + x1) / 2, 0, (z0 + z1) / 2);
+    g.add(floor);
+
+    // Dashed outline, so it does not read as another storage unit. A closed
+    // Line (not LineLoop) keeps the dashes even on the last side.
+    const gy = maxDim * 0.0008;
+    const outlineGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(x0, gy, z0), new THREE.Vector3(x1, gy, z0), new THREE.Vector3(x1, gy, z1),
+      new THREE.Vector3(x0, gy, z1), new THREE.Vector3(x0, gy, z0),
+    ]);
+    const outline = new THREE.Line(outlineGeo, new THREE.LineDashedMaterial({
+      color: AREA_LINE, dashSize: maxDim * 0.03, gapSize: maxDim * 0.02,
+    }));
+    outline.computeLineDistances();
+    g.add(outline);
+
+    const text = a.count ? `Not placed (${a.count})` : 'Not placed — drag items here to take them out';
+    const { canvas, aspect } = textCanvas(text, AREA_TEXT);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+    const hgt = maxDim * 0.07;
+    const labelX = (x0 + x1) / 2;
+    const labelY = a.top + hgt * 0.75;
+    sprite.scale.set(hgt * aspect, hgt, 1);
+    sprite.position.set(labelX, labelY, z1);
+    g.add(sprite);
+
+    this.scene.add(g);
+    return { group: g, label: { x0: labelX - (hgt * aspect) / 2, x1: labelX + (hgt * aspect) / 2, y1: labelY + hgt / 2 } };
+  }
+
+  /** Box around the units and the Not placed area (null when there is neither). */
+  sceneBounds() {
+    let b = null;
+    const add = (x0, x1, z0, z1, y1) => {
+      if (!b) { b = { x0, x1, z0, z1, y1 }; return; }
+      b.x0 = Math.min(b.x0, x0); b.x1 = Math.max(b.x1, x1);
+      b.z0 = Math.min(b.z0, z0); b.z1 = Math.max(b.z1, z1);
+      b.y1 = Math.max(b.y1, y1);
+    };
+    for (const s of this.slots) add(s.ox, s.ox + s.L, 0, s.B, s.H);
+    const a = this.area;
+    if (a) add(a.x0 - a.margin, a.x1 + a.margin, -a.margin, a.z1 + a.margin, a.top);
+    return b;
+  }
+
+  /** Has the scene grown past what the last whole-scene framing showed? */
+  grewSinceFramed() {
+    const b = this.bounds;
+    const f = this.framed;
+    if (!b) return false;
+    if (!f) return true;
+    const eps = this.maxDim * 1e-6;
+    return b.x0 < f.x0 - eps || b.x1 > f.x1 + eps || b.z0 < f.z0 - eps || b.z1 > f.z1 + eps || b.y1 > f.y1 + eps;
+  }
+
+  buildUnit(u, slot, active, lengthUnit, maxDim) {
+    const g = new THREE.Group();
+    g.position.set(slot.ox, 0, 0);
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(u.L, u.B),
       new THREE.MeshLambertMaterial({ color: active ? '#dbe6fb' : '#f1f3f6' }),
@@ -259,10 +428,12 @@ export class Viewer {
     return { group: g };
   }
 
-  disposeUnit(v) {
+  /** Remove a unit or Not placed area group and free what it owns. */
+  disposeGroup(v) {
     this.scene.remove(v.group);
     v.group.traverse((o) => {
-      if (o.geometry) o.geometry.dispose();
+      // Sprites share one geometry inside three.js; it is not ours to free.
+      if (o.geometry && !o.isSprite) o.geometry.dispose();
       if (o.material) {
         if (o.material.map) o.material.map.dispose();
         o.material.dispose();
@@ -344,18 +515,30 @@ export class Viewer {
 
   // ----------------------------------------------------------- camera ----
 
-  /** view: '3d' | 'top' | 'front' | 'side'; unitId limits the framing to one unit. */
+  /**
+   * view: '3d' | 'top' | 'front' | 'side'. With a unitId, frames just that
+   * unit; otherwise the units and the Not placed area.
+   */
   setView(view = this.view, unitId = null, direction = null) {
     this.view = view;
-    const lays = unitId ? this.layout.filter((l) => l.id === unitId) : this.layout;
-    const min = new THREE.Vector3(Infinity, 0, Infinity);
-    const max = new THREE.Vector3(-Infinity, -Infinity, -Infinity);
-    for (const l of lays) {
-      min.x = Math.min(min.x, l.ox); max.x = Math.max(max.x, l.ox + l.L);
-      min.z = Math.min(min.z, 0); max.z = Math.max(max.z, l.B);
-      max.y = Math.max(max.y, l.H);
+    const slot = unitId ? this.slots.find((s) => s.id === unitId) : null;
+    let b = null;
+    if (slot) {
+      b = { x0: slot.ox, x1: slot.ox + slot.L, z0: 0, z1: slot.B, y1: slot.H };
+    } else {
+      this.framed = this.bounds && { ...this.bounds };
+      b = this.bounds && { ...this.bounds };
+      // Keep the area's floating label in the picture too.
+      const label = this.areaView?.label;
+      if (b && label) {
+        b.x0 = Math.min(b.x0, label.x0);
+        b.x1 = Math.max(b.x1, label.x1);
+        b.y1 = Math.max(b.y1, label.y1);
+      }
     }
-    if (!lays.length) { min.set(0, 0, 0); max.set(100, 100, 100); }
+    if (!b) b = { x0: 0, x1: 100, z0: 0, z1: 100, y1: 100 };
+    const min = new THREE.Vector3(b.x0, 0, b.z0);
+    const max = new THREE.Vector3(b.x1, b.y1, b.z1);
     const center = min.clone().add(max).multiplyScalar(0.5);
     const radius = Math.max(1e-3, max.clone().sub(min).length() / 2);
     const vfov = THREE.MathUtils.degToRad(this.camera.fov);
@@ -370,6 +553,7 @@ export class Viewer {
     this.camera.updateProjectionMatrix();
     this.controls.target.copy(center);
     this.controls.update();
+    this.viewSet = true;
     this.requestRender();
   }
 
@@ -389,7 +573,7 @@ export class Viewer {
   onPointerDown(e) {
     if (this.pointer || !e.isPrimary) return;
     const hit = e.button === 0 ? this.pick(e) : null;
-    this.pointer = { id: e.pointerId, x0: e.clientX, y0: e.clientY, moved: false, hitId: null };
+    this.pointer = { id: e.pointerId, x0: e.clientX, y0: e.clientY, moved: false, hitId: null, stagePos: null };
     if (!hit) return; // empty space: OrbitControls rotates/pans
     const id = hit.object.userData.instanceId;
     const v = this.instViews.get(id);
@@ -397,11 +581,12 @@ export class Viewer {
     try { this.renderer.domElement.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
     this.h.onHover(null);
     this.h.onSelect(id);
-    // Drag on a horizontal plane at the height where the item was grabbed.
+    // Drag on a horizontal plane at the height where the item was grabbed,
+    // keeping the grab point's offset from the box's drawn min corner.
     this.pointer.hitId = id;
     this.pointer.plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -hit.point.y);
-    this.pointer.offX = v.ox + v.box.x - hit.point.x;
-    this.pointer.offZ = v.box.z - hit.point.z;
+    this.pointer.offX = v.wx - hit.point.x;
+    this.pointer.offZ = v.wz - hit.point.z;
   }
 
   onPointerMove(e) {
@@ -425,16 +610,27 @@ export class Viewer {
     this.raycaster.setFromCamera(this.ndc(e), this.camera);
     const hitPoint = new THREE.Vector3();
     if (!this.raycaster.ray.intersectPlane(p.plane, hitPoint)) return;
-    // Keep grazing-angle rays from flinging the item to infinity.
-    const last = this.layout[this.layout.length - 1];
-    const span = this.maxDim * 2;
-    hitPoint.x = clamp(hitPoint.x, -span, (last ? last.ox + last.L : 0) + span);
-    hitPoint.z = clamp(hitPoint.z, -span, Math.max(...this.layout.map((l) => l.B), 0) + span);
-    const minX = hitPoint.x + p.offX;
-    const minZ = hitPoint.z + p.offZ;
-    const lay = this.unitAt(minX + v.box.sx / 2);
-    if (!lay) return;
-    this.h.onDragMove(p.hitId, lay.id, minX - lay.ox, minZ);
+    // Nothing may leave the scene (grazing-angle rays would fling the item to
+    // infinity): keep the box between one gap before the units and one gap
+    // past the Not placed area. The limits always leave room for the item
+    // itself, so even an item bigger than the area can be dropped there.
+    const { sx, sz } = v.box;
+    const g = this.gap;
+    const a = this.area;
+    const xEnd = a ? Math.max(a.x1, a.x0 + sx) : Math.max(this.unitsEnd(), sx);
+    const zEnd = Math.max(this.maxB, a ? a.z1 : 0, sz);
+    const minX = clamp(hitPoint.x + p.offX, -g, xEnd + g - sx);
+    const minZ = clamp(hitPoint.z + p.offZ, -g, zEnd + g - sz);
+    const slot = this.slotAt(minX + sx / 2);
+    if (slot) {
+      p.stagePos = null;
+      this.h.onDragMove(p.hitId, slot.id, minX - slot.ox, minZ);
+    } else {
+      // Over the Not placed area: set the follow position before the handler
+      // runs, because main.js redraws (sync) from inside it.
+      p.stagePos = { x: minX, z: minZ };
+      this.h.onDragMove(p.hitId, null, 0, 0);
+    }
   }
 
   cancelPointer() {
@@ -457,17 +653,45 @@ export class Viewer {
     }
   }
 
-  /** The unit whose slot (including half the gap either side) contains world x. */
-  unitAt(wx) {
-    const n = this.layout.length;
+  /**
+   * The unit whose slot (including half the gap either side) contains world
+   * x; null past the last unit's slot, which is the Not placed area.
+   */
+  slotAt(wx) {
+    const n = this.slots.length;
     for (let i = 0; i < n; i++) {
-      const l = this.layout[i];
-      const lo = i === 0 ? -Infinity : l.ox - this.gap / 2;
-      const hi = i === n - 1 ? Infinity : l.ox + l.L + this.gap / 2;
-      if (wx >= lo && wx < hi) return l;
+      const s = this.slots[i];
+      const lo = i === 0 ? -Infinity : s.ox - this.gap / 2;
+      const hi = s.ox + s.L + this.gap / 2;
+      if (wx >= lo && wx < hi) return s;
     }
     return null;
   }
+}
+
+/**
+ * Pack footprints ({ sx, sz }) in columns: down along z from 0 until the next
+ * one would pass `depth`, then a new column to the right, `pad` apart. A
+ * column's first footprint always goes in, even if deeper than `depth`.
+ * Returns min-corner positions relative to the area's back-left corner and the
+ * total width used.
+ */
+function packColumns(sizes, depth, pad) {
+  const pos = [];
+  let colX = 0;
+  let colW = 0;
+  let z = 0;
+  for (const { sx, sz } of sizes) {
+    if (z > 0 && z + sz > depth + 1e-9) {
+      colX += colW + pad;
+      colW = 0;
+      z = 0;
+    }
+    pos.push({ x: colX, z });
+    z += sz + pad;
+    colW = Math.max(colW, sx);
+  }
+  return { pos, width: sizes.length ? colX + colW : 0 };
 }
 
 function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }

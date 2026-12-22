@@ -143,7 +143,7 @@ kbd {
 .row-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 .row-actions button { padding: 2px 8px; font-size: 12.5px; }
 
-.unit-row .row-main {
+.unit-row .row-main, .layout-row .row-main {
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -154,8 +154,8 @@ kbd {
   text-align: left;
   background: transparent;
 }
-.unit-row .row-main:hover { background: transparent; }
-.unit-row.active { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.unit-row .row-main:hover, .layout-row .row-main:hover { background: transparent; }
+.unit-row.active, .layout-row.active { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
 .meter { height: 6px; background: #e5e7eb; border-radius: 3px; overflow: hidden; margin: 3px 0; }
 .meter > span { display: block; height: 100%; background: var(--accent); }
 
@@ -273,6 +273,9 @@ body.dragging .scene-canvas { cursor: grabbing; }
   pointer-events: none;
 }
 .empty-hint button { pointer-events: auto; }
+/* With items in the plan the Not placed area fills the middle of the view, so the hint moves to the top. */
+.empty-hint.top { place-content: start center; padding-top: 56px; }
+.empty-hint.top p { margin: 0 0 8px; background: rgba(255, 255, 255, 0.92); padding: 6px 12px; border-radius: var(--radius); }
 
 .toasts {
   position: fixed;
