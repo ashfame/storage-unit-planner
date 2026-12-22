@@ -4,16 +4,16 @@ A browser app for planning how your things stack inside storage units, in 3D.
 
 **[Open the app → ashfame.github.io/storage-unit-planner](https://ashfame.github.io/storage-unit-planner/)**
 
-![Option A: Unit A and a Closet. A bookshelf pushed into the closet is red because it is too deep for it; a piano and a bike that did not fit wait in the Not placed area](docs/screenshots/option-a-conflicts-and-not-placed.webp)
+![Option A: Unit A and a Closet. A bookshelf pushed into the closet is red because it is too deep for it; a piano and a bike that are not placed yet wait in the Not placed area](docs/screenshots/option-a-conflicts-and-not-placed.webp)
 
 <sub>**Option A** (Unit A + Closet): the selected bookshelf is red because it is 80 cm deep
-and the closet is only 60 cm, with the reason listed. The piano and the bike did not fit, so they
-wait in the **Not placed** area, ready to be dragged in.</sub>
+and the closet is only 60 cm, with the reason listed. The piano and the bike are not placed yet,
+so they wait in the **Not placed** area, ready to be dragged into a unit.</sub>
 
 ### Same items, different layouts
 
 The same 18 items packed into two other sets of storage units. Each layout keeps its own
-arrangement, and the sidebar shows how many items each one fits.
+arrangement, and the sidebar shows how many items are placed in each one.
 
 | Option B: one big unit | Option C: Unit C + Unit D |
 | --- | --- |
