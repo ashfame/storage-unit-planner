@@ -5,7 +5,9 @@ import * as G from './geometry.js';
 import * as M from './model.js';
 import { Viewer } from './viewer.js';
 
-const STORAGE_KEY = 'storage-unit-planner/v1';
+const STORAGE_KEY = 'storage-unit-planner/v2';
+// Plans saved before layouts existed. Read once to migrate; never written or deleted.
+const LEGACY_STORAGE_KEY = 'storage-unit-planner/v1';
 const HISTORY_LIMIT = 200;
 const $ = (sel, root = document) => root.querySelector(sel);
 
@@ -16,7 +18,7 @@ const app = {
   past: [],
   future: [],
   status: null,
-  drag: null, // { id, before, last: { unitId, x, z } }
+  drag: null, // { id, before }
   saveWarned: false,
 };
 
@@ -43,6 +45,12 @@ function selectedInstance() {
   return app.selectedId ? M.findInstance(app.state, app.selectedId) : null;
 }
 
+function conflictCount(status) {
+  let n = 0;
+  for (const st of status.units.values()) n += st.conflicts;
+  return n;
+}
+
 // ------------------------------------------------ state, undo, storage ----
 
 function save() {
@@ -56,12 +64,17 @@ function save() {
   }
 }
 
+function readStorage(key) {
+  try { return localStorage.getItem(key); } catch { return null; /* storage blocked */ }
+}
+
 function loadInitial() {
-  let raw = null;
-  try { raw = localStorage.getItem(STORAGE_KEY); } catch { /* storage blocked */ }
-  if (raw) {
+  const raw = readStorage(STORAGE_KEY);
+  // No v2 plan yet: migrate a v1 plan (sanitizeState wraps it into one layout) and save it as v2.
+  const legacy = raw ? null : readStorage(LEGACY_STORAGE_KEY);
+  if (raw || legacy) {
     try {
-      return { state: M.sanitizeState(JSON.parse(raw)), saveInitial: false };
+      return { state: M.sanitizeState(JSON.parse(raw || legacy)), saveInitial: !raw };
     } catch (err) {
       console.error(err);
       setTimeout(() => toast('Your saved plan could not be read, so the sample plan was loaded.', 'error'), 0);
@@ -81,11 +94,10 @@ function commit(mutate) {
   if (app.drag) return;
   const before = JSON.stringify(app.state);
   mutate(app.state);
-  if (app.state.settings.gravity) M.settleUnits(app.state, null, JSON.parse(before));
-  if (JSON.stringify(app.state) !== before) {
-    pushHistory(before);
-    save();
-  }
+  if (JSON.stringify(app.state) === before) { renderAll(); return; }
+  if (app.state.settings.gravity) M.settleExistingLayouts(app.state, JSON.parse(before));
+  pushHistory(before);
+  save();
   renderAll();
 }
 
@@ -120,16 +132,22 @@ let viewer;
 
 function renderAll(forceRefit = false) {
   const s = app.state;
-  if (app.selectedId && !s.instances.some((i) => i.id === app.selectedId && i.unitId)) app.selectedId = null;
-  if (!s.units.some((u) => u.id === app.activeUnitId)) app.activeUnitId = s.units[0]?.id ?? null;
+  const layout = M.activeLayout(s);
+  // Placed or waiting in the Not placed area, any instance of the active layout can stay selected.
+  if (app.selectedId && !layout.instances.some((i) => i.id === app.selectedId)) app.selectedId = null;
+  if (!layout.units.some((u) => u.id === app.activeUnitId)) app.activeUnitId = layout.units[0]?.id ?? null;
   app.status = M.computeStatus(s);
   viewer.sync(s, app.status, app.selectedId, app.activeUnitId, forceRefit);
   renderToolbar();
   renderSettings();
+  renderLayouts();
   renderUnits();
   renderItems();
   renderSelection();
-  $('#emptyHint').hidden = s.units.length > 0;
+  const hint = $('#emptyHint');
+  hint.hidden = layout.units.length > 0;
+  // With items there, the Not placed area sits mid-view: move the hint up out of its way.
+  hint.classList.toggle('top', s.items.length > 0);
 }
 
 /** Cheap redraw while dragging: 3D view and selection panel only. */
@@ -142,8 +160,7 @@ function renderLive() {
 function renderToolbar() {
   $('#undoBtn').disabled = !app.past.length;
   $('#redoBtn').disabled = !app.future.length;
-  let conflicts = 0;
-  for (const st of app.status.units.values()) conflicts += st.conflicts;
+  const conflicts = conflictCount(app.status);
   const badge = $('#conflictBadge');
   badge.hidden = conflicts === 0;
   badge.textContent = `${conflicts} conflict${conflicts === 1 ? '' : 's'}`;
@@ -187,14 +204,37 @@ function morph(el, next) {
   });
 }
 
-function renderUnits() {
+function renderLayouts() {
   const s = app.state;
+  const only = s.layouts.length === 1;
+  patchList($('#layoutList'), s.layouts.map((l) => l.id), s.layouts.map((l) => {
+    const active = l.id === s.activeLayoutId;
+    const st = active ? app.status : M.computeStatus(s, l.id);
+    const conflicts = conflictCount(st);
+    return `<li class="row layout-row${active ? ' active' : ''}" data-id="${esc(l.id)}">
+      <button class="row-main" data-act="switch-layout" title="${active ? 'The layout shown in the 3D view' : 'Switch to this layout'}">
+        <span class="row-title">${esc(l.label)}</span>
+        <span class="row-sub">${l.units.length ? l.units.map((u) => esc(u.label)).join(' · ') : 'No storage units yet'}</span>
+        <span class="row-sub">${st.placed} of ${st.total} item${st.total === 1 ? '' : 's'} placed${
+          conflicts ? ` · <b class="bad">${conflicts} conflict${conflicts === 1 ? '' : 's'}</b>` : ''}</span>
+      </button>
+      <div class="row-actions">
+        <button data-act="duplicate-layout" title="Copy this layout’s units and item positions into a new layout">Duplicate</button>
+        <button data-act="rename-layout" title="Rename">Rename</button>
+        <button data-act="delete-layout" class="danger" ${only ? 'disabled title="A plan needs at least one layout"' : 'title="Delete"'}>Delete</button>
+      </div>
+    </li>`;
+  }));
+}
+
+function renderUnits() {
+  const units = M.activeLayout(app.state).units;
   const list = $('#unitList');
-  if (!s.units.length) {
-    list.innerHTML = '<li class="empty">No storage units yet. Add one to start planning.</li>';
+  if (!units.length) {
+    list.innerHTML = '<li class="empty">No storage units in this layout yet. Add one to start planning.</li>';
     return;
   }
-  patchList(list, s.units.map((u) => u.id), s.units.map((u) => {
+  patchList(list, units.map((u) => u.id), units.map((u) => {
     const st = app.status.units.get(u.id);
     const pct = Math.min(100, st.pct);
     return `<li class="row unit-row${u.id === app.activeUnitId ? ' active' : ''}" data-id="${esc(u.id)}">
@@ -215,21 +255,22 @@ function renderUnits() {
 
 function renderItems() {
   const s = app.state;
+  const layout = M.activeLayout(s);
   const active = M.findUnit(s, app.activeUnitId);
   $('#placeTarget').innerHTML = active
     ? `“Place” puts items into <b>${esc(active.label)}</b> (the active unit).`
-    : 'Add a storage unit to place items.';
+    : 'Add a storage unit to this layout to place items.';
   const list = $('#itemList');
   if (!s.items.length) {
     list.innerHTML = '<li class="empty">No items yet. Add the things you want to store.</li>';
     return;
   }
   patchList(list, s.items.map((it) => it.id), s.items.map((it) => {
-    const mine = s.instances.filter((i) => i.itemId === it.id);
+    const mine = layout.instances.filter((i) => i.itemId === it.id);
     const placed = mine.filter((i) => i.unitId).length;
     const conflicts = mine.filter((i) => app.status.errors.has(i.id)).length;
     const unplaced = mine.length - placed;
-    const fits = !s.units.length || M.fitsSomewhere(s, it);
+    const fits = !layout.units.length || M.fitsSomewhere(s, it);
     return `<li class="row item-row" data-id="${esc(it.id)}">
       <span class="swatch" style="background:${esc(it.color)}"></span>
       <div class="row-info">
@@ -237,7 +278,7 @@ function renderItems() {
         <span class="row-sub">${dimsText(it.L, it.B, it.H)}${it.upright ? ' · keep upright' : ''}</span>
         <span class="row-sub">${placed} of ${it.qty} placed${
           conflicts ? ` · <b class="bad">${conflicts} conflict${conflicts === 1 ? '' : 's'}</b>` : ''}</span>
-        ${fits ? '' : '<span class="row-sub bad">Too big for every unit in every allowed orientation</span>'}
+        ${fits ? '' : '<span class="row-sub bad">Too big for every unit in this layout, in every allowed orientation</span>'}
       </div>
       <div class="row-actions">
         <button data-act="place-one" ${unplaced && active ? '' : 'disabled'} title="Place one into the active unit">Place 1</button>
@@ -252,22 +293,26 @@ function renderItems() {
 function renderSelection() {
   const panel = $('#selection');
   const inst = selectedInstance();
-  if (!inst || !inst.unitId) { panel.hidden = true; return; }
+  if (!inst) { panel.hidden = true; return; }
   const s = app.state;
+  const layout = M.activeLayout(s);
+  const placed = !!inst.unitId;
   const item = M.findItem(s, inst.itemId);
   const [sx, sy, sz] = M.instanceSize(item, inst);
-  const mine = s.instances.filter((i) => i.itemId === item.id);
+  const mine = layout.instances.filter((i) => i.itemId === item.id);
   const errs = app.status.errors.get(inst.id) || [];
   const warns = app.status.warnings.get(inst.id) || [];
   const gravity = s.settings.gravity;
   const structureKey = JSON.stringify([
     inst.id,
-    s.units.map((u) => [u.id, u.label]),
+    placed,
+    layout.units.map((u) => [u.id, u.label]),
     item.upright,
     gravity,
   ]);
   if (panel.dataset.structureKey !== structureKey) {
     panel.dataset.structureKey = structureKey;
+    // Items waiting in the Not placed area have no position to edit: they are packed there automatically.
     panel.innerHTML = `
       <div class="sel-head">
         <span class="swatch" data-selection="swatch"></span>
@@ -277,19 +322,20 @@ function renderSelection() {
       </div>
       <div class="sel-sub" data-selection="dimensions"></div>
       <label class="sel-unit">In
-        <select name="sel-unit" data-field="unit">${s.units.map((u) => `<option value="${esc(u.id)}">${esc(u.label)}</option>`).join('')}</select>
+        <select name="sel-unit" data-field="unit"><option value="">Not placed</option>${
+          layout.units.map((u) => `<option value="${esc(u.id)}">${esc(u.label)}</option>`).join('')}</select>
       </label>
-      <div class="sel-pos">
+      ${placed ? `<div class="sel-pos">
         <label title="Distance from the left wall">From left<input type="number" step="any" name="sel-x" data-field="x"></label>
         <label title="Distance from the back wall">From back<input type="number" step="any" name="sel-z" data-field="z"></label>
         <label data-selection="height-label">From floor<input type="number" step="any" name="sel-y" data-field="y"></label>
-      </div>
+      </div>` : ''}
       <div class="sel-buttons">
         <button data-sel="turn" title="Rotate 90° around the vertical axis">⟳ Turn <kbd>R</kbd></button>
         <button data-sel="tip-forward">Tip fwd <kbd>T</kbd></button>
         <button data-sel="tip-side">Tip side <kbd>F</kbd></button>
-        <button data-sel="find-spot" title="Move to the first free spot in this unit">Find free spot</button>
-        <button data-sel="unplace" title="Take out of the unit (Delete)">Take out <kbd>Del</kbd></button>
+        ${placed ? `<button data-sel="find-spot" title="Move to the first free spot in this unit">Find free spot</button>
+        <button data-sel="unplace" title="Take out of the unit (Delete)">Take out <kbd>Del</kbd></button>` : ''}
       </div>
       <div data-selection="problems"></div>
     `;
@@ -298,15 +344,19 @@ function renderSelection() {
   $('[data-selection="swatch"]', panel).style.background = item.color;
   $('[data-selection="label"]', panel).textContent = item.label;
   $('[data-selection="count"]', panel).textContent = `#${mine.indexOf(inst) + 1} of ${mine.length}`;
-  $('[data-selection="dimensions"]', panel).textContent = `As placed: ${fmt(sx)} wide × ${fmt(sz)} deep × ${fmt(sy)} tall ${lu()}`;
-  $('[data-field="unit"]', panel).value = inst.unitId;
-  for (const field of ['x', 'y', 'z']) {
-    const input = $(`[data-field="${field}"]`, panel);
-    if (input !== document.activeElement) input.value = fmt(inst[field]);
+  $('[data-selection="dimensions"]', panel).textContent = placed
+    ? `As placed: ${fmt(sx)} wide × ${fmt(sz)} deep × ${fmt(sy)} tall ${lu()}`
+    : `Not placed yet — pick a unit or drag it into one. ${fmt(sx)} wide × ${fmt(sz)} deep × ${fmt(sy)} tall ${lu()}`;
+  $('[data-field="unit"]', panel).value = inst.unitId ?? '';
+  if (placed) {
+    for (const field of ['x', 'y', 'z']) {
+      const input = $(`[data-field="${field}"]`, panel);
+      if (input !== document.activeElement) input.value = fmt(inst[field]);
+    }
+    const heightInput = $('[data-field="y"]', panel);
+    heightInput.disabled = gravity;
+    $('[data-selection="height-label"]', panel).title = gravity ? 'Set by gravity — turn gravity off to edit' : 'Height above the floor';
   }
-  const heightInput = $('[data-field="y"]', panel);
-  heightInput.disabled = gravity;
-  $('[data-selection="height-label"]', panel).title = gravity ? 'Set by gravity — turn gravity off to edit' : 'Height above the floor';
   for (const [action, title] of [
     ['tip-forward', 'Tip over forwards/backwards'],
     ['tip-side', 'Tip over sideways'],
@@ -339,21 +389,34 @@ function snapPosition(unit, others, x, z, sx, sz) {
   return { x: G.snapAxis(x, xEdges, threshold, st.snap), z: G.snapAxis(z, zEdges, threshold, st.snap) };
 }
 
-/** Move the dragged instance; with gravity it rides on top of whatever is under it. */
+/**
+ * Move the dragged instance; with gravity it rides on top of whatever is under it.
+ * unitId null means it is over the Not placed area: take it out of its unit.
+ */
 function applyDrag(id, unitId, rawX, rawZ) {
   const s = app.state;
   const inst = M.findInstance(s, id);
+  if (!inst) return;
+  if (!unitId) {
+    if (inst.unitId) {
+      M.unplace(inst);
+      // Whatever rested on it in the unit it left falls down.
+      if (s.settings.gravity) M.settleUnits(s, s.activeLayoutId, id);
+    }
+    return;
+  }
   const unit = M.findUnit(s, unitId);
-  if (!inst || !unit) return;
+  if (!unit) return;
   const item = M.findItem(s, inst.itemId);
   const [sx, sy, sz] = M.instanceSize(item, inst);
   const others = M.unitEntries(s, unitId, id).map((e) => e.box);
-  const { x, z } = snapPosition(unit, others, rawX, rawZ, sx, sz);
+  const snapped = snapPosition(unit, others, rawX, rawZ, sx, sz);
+  const { x, z } = viewer.resolveDragPosition(unitId, rawX, rawZ, snapped.x, snapped.z, sx, sz);
   inst.unitId = unitId;
   inst.x = x;
   inst.z = z;
   if (s.settings.gravity) {
-    M.settleUnits(s, id);
+    M.settleUnits(s, s.activeLayoutId, id);
     const below = M.unitEntries(s, unitId, id).map((e) => e.box);
     inst.y = G.columnTop({ x, y: 0, z, sx, sy, sz }, below);
   }
@@ -368,13 +431,12 @@ const handlers = {
     renderAll();
   },
   onDragStart(id) {
-    app.drag = { id, before: JSON.stringify(app.state), last: null };
+    app.drag = { id, before: JSON.stringify(app.state) };
     $('#tooltip').hidden = true;
     document.body.classList.add('dragging');
   },
   onDragMove(id, unitId, x, z) {
     if (!app.drag) return;
-    app.drag.last = { unitId, x, z };
     applyDrag(id, unitId, x, z);
     renderLive();
   },
@@ -398,6 +460,7 @@ const handlers = {
     const errs = app.status.errors.get(id) || [];
     const warns = app.status.warnings.get(id) || [];
     tip.innerHTML = `<strong>${esc(item.label)}</strong><br>${fmt(sx)} × ${fmt(sz)} footprint · ${fmt(sy)} tall ${esc(lu())}${
+      inst.unitId ? '' : '<div>Not placed — drag it into a unit</div>'}${
       errs.map((t) => `<div class="bad">✖ ${esc(t)}</div>`).join('')}${
       warns.map((t) => `<div class="warn">⚠ ${esc(t)}</div>`).join('')}`;
     const r = $('#viewport').getBoundingClientRect();
@@ -420,11 +483,9 @@ function rotateSelected(kind) {
     return;
   }
   if (app.drag) {
-    // Rotating mid-drag: re-run the drag step with the new footprint.
     inst.perm = next;
-    const l = app.drag.last;
-    if (l) applyDrag(inst.id, l.unitId, l.x, l.z);
     renderLive();
+    viewer.replayDrag();
     return;
   }
   commit(() => { inst.perm = next; });
@@ -432,7 +493,7 @@ function rotateSelected(kind) {
 
 function nudgeSelected(dx, dy, dz) {
   const inst = selectedInstance();
-  if (!inst) return;
+  if (!inst || !inst.unitId) return;
   commit(() => {
     inst.x = G.roundTiny(inst.x + dx);
     inst.y = G.roundTiny(Math.max(0, inst.y + dy));
@@ -440,34 +501,40 @@ function nudgeSelected(dx, dy, dz) {
   });
 }
 
+/** Take the selected item out of its unit; it stays selected in the Not placed area. */
 function unplaceSelected() {
   const inst = selectedInstance();
-  if (!inst) return;
+  if (!inst || !inst.unitId) return;
   commit(() => M.unplace(inst));
 }
 
 function findSpotForSelected() {
   const inst = selectedInstance();
-  if (!inst) return;
+  if (!inst || !inst.unitId || app.drag) return;
   const unit = M.findUnit(app.state, inst.unitId);
   let ok = false;
-  commit((s) => {
-    const was = { ...inst, perm: [...inst.perm] };
-    ok = M.autoPlace(s, inst, inst.unitId);
-    if (!ok) Object.assign(inst, was);
-  });
+  // autoPlace leaves the instance untouched when there is no free spot.
+  commit((s) => { ok = M.autoPlace(s, inst, inst.unitId); });
   if (!ok) toast(`No free spot left in ${unit.label}. Try moving or turning other items.`, 'error');
 }
 
+/** The "In" dropdown: unitId null takes the item out, a unit auto-places it there if there is room. */
 function moveSelectedToUnit(unitId) {
   const inst = selectedInstance();
-  if (!inst || inst.unitId === unitId) return;
+  if (!inst || app.drag || inst.unitId === unitId) return;
+  if (!unitId) { unplaceSelected(); return; }
   const unit = M.findUnit(app.state, unitId);
+  const item = M.findItem(app.state, inst.itemId);
+  if (!unit || !item) { renderAll(); return; }
   let ok = false;
-  commit((s) => { ok = M.autoPlace(s, inst, unitId, { allowConflict: true }); });
-  app.activeUnitId = unitId;
-  renderAll();
-  if (!ok) toast(`No free spot in ${unit.label}; it was put in the back-left corner and marked red.`, 'error');
+  commit((s) => { ok = M.autoPlace(s, inst, unitId); });
+  if (ok) {
+    app.activeUnitId = unitId;
+    renderAll();
+  } else {
+    // commit() already redrew, which put the dropdown back on where the item still is.
+    toast(`No free spot in ${unit.label} — “${item.label}” stayed where it was.`, 'error');
+  }
 }
 
 function placeItems(itemId, all) {
@@ -479,12 +546,13 @@ function placeItems(itemId, all) {
   let failed = false;
   let lastId = null;
   commit((st) => {
-    const waiting = st.instances.filter((i) => i.itemId === itemId && !i.unitId);
+    const waiting = M.activeLayout(st).instances.filter((i) => i.itemId === itemId && !i.unitId);
     for (const inst of all ? waiting : waiting.slice(0, 1)) {
-      if (M.autoPlace(st, inst, unit.id, { allowConflict: !all })) {
+      if (M.autoPlace(st, inst, unit.id)) {
         placed++;
         lastId = inst.id;
       } else {
+        // No room: it stays in the Not placed area. Place 1 selects it there so it is easy to spot.
         failed = true;
         if (!all) lastId = inst.id;
         break;
@@ -493,24 +561,61 @@ function placeItems(itemId, all) {
   });
   if (lastId) { app.selectedId = lastId; renderAll(); }
   if (!all && failed) {
-    toast(`No free spot in ${unit.label} — “${item.label}” was put in the back-left corner and marked red. Move things around to make room.`, 'error');
+    toast(`No free spot in ${unit.label} for “${item.label}” — it is waiting in the Not placed area.`, 'error');
   } else if (all && failed) {
-    toast(`Placed ${placed}; no room left in ${unit.label} for the rest of “${item.label}”.`, 'error');
+    toast(`Placed ${placed}; no room in ${unit.label} for the rest of “${item.label}” — they are waiting in the Not placed area.`, 'error');
   }
 }
 
 function autoPackAll() {
-  const s = app.state;
-  if (!s.units.length) { toast('Add a storage unit first.'); return; }
-  if (!confirm('Auto-pack takes everything out and re-packs all items, largest first, starting with the active unit. Continue? (You can undo.)')) return;
-  let result;
+  if (!M.activeLayout(app.state).units.length) { toast('Add a storage unit to this layout first.'); return; }
+  if (!confirm('Auto-pack takes everything out of this layout’s units and re-packs all items, largest first, starting with the active unit. Continue? (You can undo.)')) return;
+  let result = null;
   commit((st) => {
-    const order = [app.activeUnitId, ...st.units.map((u) => u.id).filter((id) => id !== app.activeUnitId)];
+    const ids = M.activeLayout(st).units.map((u) => u.id);
+    const order = [app.activeUnitId, ...ids.filter((id) => id !== app.activeUnitId)];
     result = M.autoPackAll(st, order);
   });
+  if (!result) return;
   toast(result.placed === result.total
     ? `Packed all ${result.total} items.`
-    : `Packed ${result.placed} of ${result.total} items — the rest did not fit.`, result.placed === result.total ? 'info' : 'error');
+    : `Packed ${result.placed} of ${result.total} items — the rest are waiting in the Not placed area.`, result.placed === result.total ? 'info' : 'error');
+}
+
+// ------------------------------------------------------------- layouts ----
+
+/** After switching to another layout: start fresh there and frame it. */
+function showActiveLayout() {
+  app.selectedId = null;
+  app.activeUnitId = null;
+  renderAll(true);
+}
+
+/** Switching is saved but is not an undo step. */
+function switchLayout(id) {
+  if (app.drag || id === app.state.activeLayoutId) return;
+  if (!M.setActiveLayout(app.state, id)) return;
+  save();
+  showActiveLayout();
+}
+
+function duplicateLayout(id) {
+  if (app.drag) return;
+  let created = null;
+  commit((s) => {
+    const copy = M.duplicateLayout(s, id);
+    if (copy && M.setActiveLayout(s, copy.id)) created = copy.id;
+  });
+  if (created) showActiveLayout();
+}
+
+function deleteLayout(layout) {
+  if (app.drag || app.state.layouts.length <= 1) return;
+  if (!confirm(`Delete the layout “${layout.label}”? Its storage units and item positions go with it; your items stay in the list. (You can undo.)`)) return;
+  const wasActive = layout.id === app.state.activeLayoutId;
+  let removed = false;
+  commit((s) => { removed = M.removeLayout(s, layout.id); });
+  if (removed && wasActive) showActiveLayout();
 }
 
 function exportPlan() {
@@ -566,7 +671,7 @@ function openUnitDialog(unit = null) {
   d.dataset.id = unit ? unit.id : '';
   $('h2', d).textContent = unit ? 'Edit storage unit' : 'Add storage unit';
   $('[type=submit]', d).textContent = unit ? 'Save' : 'Add unit';
-  f.elements.label.value = unit ? unit.label : `Unit ${app.state.units.length + 1}`;
+  f.elements.label.value = unit ? unit.label : `Unit ${M.activeLayout(app.state).units.length + 1}`;
   f.elements.L.value = unit ? unit.L : '';
   f.elements.B.value = unit ? unit.B : '';
   f.elements.H.value = unit ? unit.H : '';
@@ -596,6 +701,43 @@ function submitUnitDialog(e) {
     app.activeUnitId = newId;
     renderAll();
   }
+}
+
+/** New layout (layout null) or rename one. */
+function openLayoutDialog(layout = null) {
+  const d = $('#layoutDialog');
+  const f = $('form', d);
+  f.reset();
+  d.dataset.id = layout ? layout.id : '';
+  $('h2', d).textContent = layout ? 'Rename layout' : 'New layout';
+  $('[type=submit]', d).textContent = layout ? 'Save' : 'Create layout';
+  f.elements.label.value = layout ? layout.label : `Layout ${app.state.layouts.length + 1}`;
+  f.elements.copy.checked = false;
+  $('.copy-row', d).hidden = !!layout;
+  d.showModal();
+  f.elements.label.focus();
+  f.elements.label.select();
+}
+
+function submitLayoutDialog(e) {
+  e.preventDefault();
+  const d = $('#layoutDialog');
+  const f = e.target;
+  const label = f.elements.label.value;
+  const id = d.dataset.id;
+  if (id) {
+    commit((s) => { M.renameLayout(s, id, label); });
+    d.close();
+    return;
+  }
+  const copy = f.elements.copy.checked;
+  let created = null;
+  commit((s) => {
+    const layout = copy ? M.duplicateLayout(s, s.activeLayoutId, { label }) : M.addLayout(s, { label });
+    if (layout && M.setActiveLayout(s, layout.id)) created = layout.id;
+  });
+  d.close();
+  if (created) showActiveLayout();
 }
 
 function openItemDialog(item = null) {
@@ -650,6 +792,7 @@ function submitItemDialog(e) {
 function wire() {
   $('#undoBtn').addEventListener('click', undo);
   $('#redoBtn').addEventListener('click', redo);
+  $('#addLayoutBtn').addEventListener('click', () => openLayoutDialog());
   $('#addUnitBtn').addEventListener('click', () => openUnitDialog());
   $('#addItemBtn').addEventListener('click', () => openItemDialog());
   $('#emptyAddUnit').addEventListener('click', () => openUnitDialog());
@@ -660,7 +803,7 @@ function wire() {
     if (!act) return;
     menu.open = false;
     if (act === 'autopack') autoPackAll();
-    if (act === 'unplace-all') commit((s) => s.instances.forEach(M.unplace));
+    if (act === 'unplace-all') commit((s) => M.activeLayout(s).instances.forEach((inst) => M.unplace(inst)));
     if (act === 'export') exportPlan();
     if (act === 'import') $('#importFile').click();
     if (act === 'new') newPlan(false);
@@ -682,6 +825,18 @@ function wire() {
   $('#setGravity').addEventListener('change', (e) => commit((s) => { s.settings.gravity = e.target.checked; }));
   $('#setEdgeSnap').addEventListener('change', (e) => commit((s) => { s.settings.edgeSnap = e.target.checked; }));
 
+  $('#layoutList').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-act]');
+    const id = e.target.closest('[data-id]')?.dataset.id;
+    if (!btn || !id) return;
+    const layout = M.findLayout(app.state, id);
+    if (!layout) return;
+    if (btn.dataset.act === 'switch-layout') switchLayout(id);
+    else if (btn.dataset.act === 'duplicate-layout') duplicateLayout(id);
+    else if (btn.dataset.act === 'rename-layout') openLayoutDialog(layout);
+    else if (btn.dataset.act === 'delete-layout') deleteLayout(layout);
+  });
+
   $('#unitList').addEventListener('click', (e) => {
     const btn = e.target.closest('[data-act]');
     const id = e.target.closest('[data-id]')?.dataset.id;
@@ -695,7 +850,7 @@ function wire() {
       openUnitDialog(unit);
     } else if (btn.dataset.act === 'delete-unit') {
       const n = app.status.units.get(id).count;
-      if (confirm(`Delete “${unit.label}”?${n ? ` The ${n} item${n === 1 ? '' : 's'} in it will be taken out (not deleted).` : ''}`)) {
+      if (confirm(`Delete “${unit.label}”?${n ? ` The ${n} item${n === 1 ? '' : 's'} in it will move to the Not placed area (not deleted).` : ''}`)) {
         commit((s) => M.removeUnit(s, id));
       }
     }
@@ -710,7 +865,8 @@ function wire() {
     else if (btn.dataset.act === 'place-all') placeItems(id, true);
     else if (btn.dataset.act === 'edit-item') openItemDialog(item);
     else if (btn.dataset.act === 'delete-item') {
-      if (confirm(`Delete “${item.label}” (all ${item.qty})?`)) commit((s) => M.removeItem(s, id));
+      const everywhere = app.state.layouts.length > 1 ? ' from every layout' : '';
+      if (confirm(`Delete “${item.label}” (all ${item.qty})${everywhere}?`)) commit((s) => M.removeItem(s, id));
     }
   });
 
@@ -727,7 +883,7 @@ function wire() {
     const field = e.target.dataset.field;
     const inst = selectedInstance();
     if (!field || !inst) return;
-    if (field === 'unit') { moveSelectedToUnit(e.target.value); return; }
+    if (field === 'unit') { moveSelectedToUnit(e.target.value || null); return; }
     const v = inputNumber(e.target);
     if (!Number.isFinite(v)) { e.target.value = fmt(inst[field]); return; }
     commit(() => { inst[field] = G.roundTiny(v); });
@@ -738,7 +894,11 @@ function wire() {
   }));
   $('#focusBtn').addEventListener('click', () => viewer.setView(viewer.view, app.activeUnitId));
 
-  for (const [dlg, submit] of [['#unitDialog', submitUnitDialog], ['#itemDialog', submitItemDialog]]) {
+  for (const [dlg, submit] of [
+    ['#layoutDialog', submitLayoutDialog],
+    ['#unitDialog', submitUnitDialog],
+    ['#itemDialog', submitItemDialog],
+  ]) {
     const d = $(dlg);
     $('form', d).addEventListener('submit', submit);
     $('[data-cancel]', d).addEventListener('click', () => d.close());
@@ -775,7 +935,8 @@ function onKey(e) {
   if (mod && key === 'y') { e.preventDefault(); redo(); return; }
   if (mod || e.altKey) return;
   if (key === '?') { $('#help').open = !$('#help').open; return; }
-  if (!selectedInstance()) return;
+  const inst = selectedInstance();
+  if (!inst) return;
   const st = app.state.settings;
   const step = (st.snap > 0 ? st.snap : 1) * (e.shiftKey ? 10 : 1);
   const actions = {
@@ -795,6 +956,8 @@ function onKey(e) {
   const fn = actions[key];
   if (!fn) return;
   if (app.drag && !['r', 't', 'f'].includes(key)) return;
+  // Items in the Not placed area can only be turned, tipped or deselected.
+  if (!inst.unitId && !['r', 't', 'f', 'escape'].includes(key)) return;
   e.preventDefault();
   fn();
 }
@@ -808,7 +971,7 @@ try {
 } catch (err) {
   console.error(err);
   // No WebGL: keep the planner usable (lists, dialogs, import/export) and say why the 3D view is empty.
-  viewer = { view: '3d', sync() {}, setView() {}, cancelPointer() {} };
+  viewer = { view: '3d', sync() {}, setView() {}, cancelPointer() {}, replayDrag() {} };
   $('#noWebgl').hidden = false;
 }
 wire();

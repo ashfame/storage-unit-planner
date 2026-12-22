@@ -10,6 +10,51 @@ test('sizeFor maps [L, B, H] through the orientation', () => {
   assert.deepEqual(G.sizeFor([10, 20, 30], [2, 0, 1]), [30, 10, 20]);
 });
 
+test('resolveDraggedPosition keeps snaps inside scene bounds and the assigned slot', () => {
+  const slots = [
+    { id: 'a', ox: 0, L: 100 },
+    { id: 'b', ox: 130, L: 100 },
+  ];
+  const bounds = { x0: 0, x1: 400, z0: -3, z1: 103 };
+  const raw = { x: 90, z: 93 };
+  const size = { sx: 10, sz: 10 };
+
+  assert.equal(G.slotAt(slots, 30, raw.x + size.sx / 2).id, 'a');
+  assert.ok(raw.x >= bounds.x0 && raw.x + size.sx <= bounds.x1);
+  assert.ok(raw.z >= bounds.z0 && raw.z + size.sz <= bounds.z1);
+  assert.equal(G.slotAt(slots, 30, 205).id, 'b');
+  assert.deepEqual(G.resolveDraggedPosition(slots, 30, bounds, 'a', raw, { x: 200, z: 100 }, size), raw);
+  assert.deepEqual(G.resolveDraggedPosition(slots, 30, bounds, 'a', raw, { x: 80, z: 100 }, size), { x: 80, z: 93 });
+  assert.deepEqual(G.resolveDraggedPosition(slots, 30, bounds, 'a', raw, raw, size), raw);
+});
+
+test('framingBounds includes labels and every placed box without changing stable bounds', () => {
+  const stable = { x0: 0, x1: 300, y0: 0, y1: 100, z0: -3, z1: 103 };
+  const label = { x0: -20, x1: 320, y1: 120 };
+  const placed = [
+    { wx: 10, wy: 0, wz: 10, box: { sx: 20, sy: 200, sz: 20 } },
+    { wx: 310, wy: -5, wz: 110, box: { sx: 30, sy: 20, sz: 40 } },
+  ];
+
+  assert.deepEqual(G.framingBounds(stable, label, placed),
+    { x0: -20, x1: 340, y0: -5, y1: 200, z0: -3, z1: 150 });
+  assert.deepEqual(stable, { x0: 0, x1: 300, y0: 0, y1: 100, z0: -3, z1: 103 });
+});
+
+test('a wider area label is framed but does not count as scene growth', () => {
+  const area = { x0: 0, x1: 300, y0: 0, y1: 100, z0: -3, z1: 103 };
+  const shortLabel = { x0: 200, x1: 280, y1: 110 };
+  const longLabel = { x0: 100, x1: 380, y1: 110 };
+  const framed = G.framingBounds(area, shortLabel, []);
+
+  assert.equal(G.framingBounds(area, longLabel, []).x1, 380);
+  assert.equal(G.exceedsBounds(G.framingBounds(area, null, []), framed, 1e-6), false);
+  assert.equal(G.exceedsBounds({ ...area, x1: 290 }, framed, 1e-6), false);
+  const tall = [{ wx: 10, wy: 0, wz: 10, box: { sx: 20, sy: 200, sz: 20 } }];
+  assert.equal(G.exceedsBounds(G.framingBounds(area, null, tall), framed, 1e-6), true);
+  assert.equal(G.exceedsBounds({ ...area, x1: 301 }, framed, 1e-6), true);
+});
+
 test('turn keeps height; tips change it; repeated rotation returns to start', () => {
   const dims = [10, 20, 30];
   const p = [...G.DEFAULT_PERM];

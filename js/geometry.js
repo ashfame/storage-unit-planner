@@ -38,6 +38,58 @@ export function sizeFor(dims, perm) {
   return [dims[perm[0]], dims[perm[1]], dims[perm[2]]];
 }
 
+export function slotAt(slots, gap, wx) {
+  for (let i = 0; i < slots.length; i++) {
+    const slot = slots[i];
+    const lo = i === 0 ? -Infinity : slot.ox - gap / 2;
+    const hi = slot.ox + slot.L + gap / 2;
+    if (wx >= lo && wx < hi) return slot;
+  }
+  return null;
+}
+
+function dragPositionOk(slots, gap, bounds, unitId, x, z, sx, sz) {
+  const slot = slots.find((candidate) => candidate.id === unitId);
+  if (!slot || !bounds) return false;
+  const wx = slot.ox + x;
+  return wx >= bounds.x0 - EPS && wx + sx <= bounds.x1 + EPS
+    && z >= bounds.z0 - EPS && z + sz <= bounds.z1 + EPS
+    && slotAt(slots, gap, wx + sx / 2)?.id === unitId;
+}
+
+export function resolveDraggedPosition(slots, gap, bounds, unitId, raw, snapped, size) {
+  const { sx, sz } = size;
+  return {
+    x: dragPositionOk(slots, gap, bounds, unitId, snapped.x, raw.z, sx, sz) ? snapped.x : raw.x,
+    z: dragPositionOk(slots, gap, bounds, unitId, raw.x, snapped.z, sx, sz) ? snapped.z : raw.z,
+  };
+}
+
+export function framingBounds(bounds, label, placed) {
+  const result = bounds && { ...bounds };
+  if (!result) return null;
+  if (label) {
+    result.x0 = Math.min(result.x0, label.x0);
+    result.x1 = Math.max(result.x1, label.x1);
+    result.y1 = Math.max(result.y1, label.y1);
+  }
+  for (const entry of placed) {
+    result.x0 = Math.min(result.x0, entry.wx);
+    result.x1 = Math.max(result.x1, entry.wx + entry.box.sx);
+    result.y0 = Math.min(result.y0, entry.wy);
+    result.y1 = Math.max(result.y1, entry.wy + entry.box.sy);
+    result.z0 = Math.min(result.z0, entry.wz);
+    result.z1 = Math.max(result.z1, entry.wz + entry.box.sz);
+  }
+  return result;
+}
+
+export function exceedsBounds(b, frame, eps) {
+  return b.x0 < frame.x0 - eps || b.x1 > frame.x1 + eps
+    || b.y0 < frame.y0 - eps || b.y1 > frame.y1 + eps
+    || b.z0 < frame.z0 - eps || b.z1 > frame.z1 + eps;
+}
+
 /** Rotate 90° around the vertical axis (footprint turns, height unchanged). */
 export function turnPerm(p) {
   return [p[2], p[1], p[0]];
