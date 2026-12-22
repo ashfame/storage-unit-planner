@@ -214,7 +214,7 @@ test('settleUnits lifts what rested on an item when it is tipped taller', () => 
   Object.assign(c, { unitId: u.id, x: 0, y: 30, z: 0 });
   const before = JSON.parse(JSON.stringify(s));
   a.perm = [0, 1, 2];
-  M.settleUnits(s, null, before);
+  M.settleUnits(s, s.activeLayoutId, null, before);
   assert.deepEqual([a.y, b.y, c.y], [0, 40, 50]);
   noConflicts(s);
 });
@@ -232,9 +232,46 @@ test('settleUnits takes previous positions from the same layout of `before`', ()
   const before = JSON.parse(JSON.stringify(s));
   M.setActiveLayout(before, before.layouts[0].id); // `before` was saved while another layout was active
   a.perm = [0, 1, 2]; // tipped: now 40 tall
-  M.settleUnits(s, null, before);
+  M.settleUnits(s, s.activeLayoutId, null, before);
   assert.deepEqual([a.y, b.y], [0, 40], 'b rested on a before, so it rides along');
   noConflicts(s);
+});
+
+test('settleExistingLayouts applies gravity to every pre-existing layout', () => {
+  const s = M.emptyState();
+  const first = M.activeLayout(s);
+  const firstUnit = M.addUnit(s, { label: 'First', L: 100, B: 100, H: 100 });
+  M.addItem(s, { label: 'Box', L: 10, B: 10, H: 10, qty: 1 });
+  Object.assign(first.instances[0], { unitId: firstUnit.id, y: 42 });
+  const second = M.addLayout(s);
+  M.setActiveLayout(s, second.id);
+  const secondUnit = M.addUnit(s, { label: 'Second', L: 100, B: 100, H: 100 });
+  Object.assign(second.instances[0], { unitId: secondUnit.id, y: 84 });
+  const before = structuredClone(s);
+
+  M.settleExistingLayouts(s, before);
+
+  assert.equal(first.instances[0].y, 0);
+  assert.equal(second.instances[0].y, 0);
+  assert.equal(s.activeLayoutId, second.id);
+});
+
+test('settleExistingLayouts preserves a newly duplicated layout exactly', () => {
+  const s = M.emptyState();
+  const source = M.activeLayout(s);
+  const unit = M.addUnit(s, { label: 'U', L: 100, B: 100, H: 100 });
+  M.addItem(s, { label: 'Box', L: 10, B: 10, H: 10, qty: 1 });
+  Object.assign(source.instances[0], { unitId: unit.id, x: 7, y: 42, z: 9 });
+  const before = structuredClone(s);
+  const copy = M.duplicateLayout(s, source.id);
+  const exactCopy = structuredClone(copy);
+  M.setActiveLayout(s, copy.id);
+
+  M.settleExistingLayouts(s, before);
+
+  assert.equal(source.instances[0].y, 0, 'the pre-existing source settles');
+  assert.deepEqual(copy, exactCopy, 'the new copy keeps every copied position');
+  assert.equal(s.activeLayoutId, copy.id);
 });
 
 test('layouts keep independent positions for the same items', () => {

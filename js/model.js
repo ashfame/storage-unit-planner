@@ -334,13 +334,14 @@ export function autoPackAll(state, unitOrder = activeLayout(state).units.map((u)
 }
 
 /**
- * Apply gravity in every unit of the active layout (optionally leaving one
- * instance untouched). `before` is the whole state prior to the change, so
- * what rested on an item before keeps resting on it; positions are taken from
- * its layout with the same id as the current active layout.
+ * Apply gravity in every unit of one layout (optionally leaving one instance
+ * untouched). `before` is the whole state prior to the change, so what rested
+ * on an item before keeps resting on it; positions are taken from the prior
+ * layout with the same id.
  */
-export function settleUnits(state, excludeId = null, before = null) {
-  const layout = activeLayout(state);
+export function settleUnits(state, layoutId = state.activeLayoutId, excludeId = null, before = null) {
+  const layout = findLayout(state, layoutId);
+  if (!layout) return;
   const prev = new Map();
   const old = before && Array.isArray(before.layouts) ? findLayout(before, layout.id) : null;
   if (old) {
@@ -356,6 +357,13 @@ export function settleUnits(state, excludeId = null, before = null) {
     }
     settle(entries.map((e) => e.box));
     for (const e of entries) e.inst.y = e.box.y;
+  }
+}
+
+/** Apply gravity to every surviving layout that was present before a change. */
+export function settleExistingLayouts(state, before) {
+  for (const layout of state.layouts) {
+    if (findLayout(before, layout.id)) settleUnits(state, layout.id, null, before);
   }
 }
 

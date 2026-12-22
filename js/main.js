@@ -94,11 +94,10 @@ function commit(mutate) {
   if (app.drag) return;
   const before = JSON.stringify(app.state);
   mutate(app.state);
-  if (app.state.settings.gravity) M.settleUnits(app.state, null, JSON.parse(before));
-  if (JSON.stringify(app.state) !== before) {
-    pushHistory(before);
-    save();
-  }
+  if (JSON.stringify(app.state) === before) { renderAll(); return; }
+  if (app.state.settings.gravity) M.settleExistingLayouts(app.state, JSON.parse(before));
+  pushHistory(before);
+  save();
   renderAll();
 }
 
@@ -402,7 +401,7 @@ function applyDrag(id, unitId, rawX, rawZ) {
     if (inst.unitId) {
       M.unplace(inst);
       // Whatever rested on it in the unit it left falls down.
-      if (s.settings.gravity) M.settleUnits(s, id);
+      if (s.settings.gravity) M.settleUnits(s, s.activeLayoutId, id);
     }
     return;
   }
@@ -416,7 +415,7 @@ function applyDrag(id, unitId, rawX, rawZ) {
   inst.x = x;
   inst.z = z;
   if (s.settings.gravity) {
-    M.settleUnits(s, id);
+    M.settleUnits(s, s.activeLayoutId, id);
     const below = M.unitEntries(s, unitId, id).map((e) => e.box);
     inst.y = G.columnTop({ x, y: 0, z, sx, sy, sz }, below);
   }

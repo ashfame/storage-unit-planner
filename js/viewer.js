@@ -265,7 +265,8 @@ export class Viewer {
   layoutArea(state, staged) {
     if (!state.items.length && !staged.length) { this.area = null; return; }
     const pad = this.maxDim * 0.03;
-    const depth = Math.max(this.maxB, this.maxDim * 0.4, ...staged.map((e) => e.box.sz));
+    const itemSpan = Math.max(0, ...state.items.flatMap((item) => [item.L, item.B, item.H]));
+    const depth = Math.max(this.maxB, this.maxDim * 0.4, itemSpan, ...staged.map((e) => e.box.sz));
     const p = this.dragging() ? this.pointer : null;
     const follow = p?.stagePos ? staged.find((e) => e.inst.id === p.hitId) : undefined;
     const packed = staged.filter((e) => e !== follow);
@@ -275,7 +276,7 @@ export class Viewer {
     if (follow) { follow.wx = p.stagePos.x; follow.wz = p.stagePos.z; }
     this.area = {
       x0,
-      x1: x0 + Math.max(width, depth * 0.5, this.maxDim * 0.25),
+      x1: x0 + Math.max(width, depth * 0.5, this.maxDim * 0.25, itemSpan),
       z1: depth,
       margin: pad,
       top: Math.max(0, ...packed.map((e) => e.box.sy)),
@@ -610,17 +611,13 @@ export class Viewer {
     this.raycaster.setFromCamera(this.ndc(e), this.camera);
     const hitPoint = new THREE.Vector3();
     if (!this.raycaster.ray.intersectPlane(p.plane, hitPoint)) return;
-    // Nothing may leave the scene (grazing-angle rays would fling the item to
-    // infinity): keep the box between one gap before the units and one gap
-    // past the Not placed area. The limits always leave room for the item
-    // itself, so even an item bigger than the area can be dropped there.
+    // Nothing may leave the framed scene when grazing-angle rays produce very
+    // distant intersections.
     const { sx, sz } = v.box;
-    const g = this.gap;
-    const a = this.area;
-    const xEnd = a ? Math.max(a.x1, a.x0 + sx) : Math.max(this.unitsEnd(), sx);
-    const zEnd = Math.max(this.maxB, a ? a.z1 : 0, sz);
-    const minX = clamp(hitPoint.x + p.offX, -g, xEnd + g - sx);
-    const minZ = clamp(hitPoint.z + p.offZ, -g, zEnd + g - sz);
+    const b = this.bounds;
+    if (!b) return;
+    const minX = clamp(hitPoint.x + p.offX, b.x0, b.x1 - sx);
+    const minZ = clamp(hitPoint.z + p.offZ, b.z0, b.z1 - sz);
     const slot = this.slotAt(minX + sx / 2);
     if (slot) {
       p.stagePos = null;
