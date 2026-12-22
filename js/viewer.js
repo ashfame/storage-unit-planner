@@ -6,6 +6,7 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { framingBounds, resolveDraggedPosition, slotAt } from './geometry.js';
 import { activeLayout, instanceBox, findItem } from './model.js';
 
 const BOX_GEO = new THREE.BoxGeometry(1, 1, 1);
@@ -42,8 +43,9 @@ export class Viewer {
     this.areaView = null;
     this.slots = []; // the active layout's units side by side: { id, ox, L, B, H }
     this.area = null; // Not placed area: { x0, x1, z1, margin, top, count }
-    this.bounds = null; // units + Not placed area, in world coordinates
-    this.framed = null; // this.bounds as of the last whole-scene framing
+    this.bounds = null; // stable units + Not placed area, in world coordinates
+    this.wholeBounds = null;
+    this.framed = null;
     this.frame = null;
     this.viewSet = false;
     this.refitPending = false;
@@ -172,6 +174,7 @@ export class Viewer {
     // never become invisible.
     const slotOf = new Map(this.slots.map((s) => [s.id, s]));
     const entries = [];
+    const placed = [];
     const staged = [];
     for (const inst of layout.instances) {
       const item = findItem(state, inst.itemId);
@@ -184,6 +187,7 @@ export class Viewer {
         e.wy = box.y;
         e.wz = box.z;
         e.look = status.errors.has(inst.id) ? 'error' : status.warnings.has(inst.id) ? 'warn' : 'ok';
+        placed.push(e);
       } else {
         staged.push(e);
       }
@@ -192,6 +196,7 @@ export class Viewer {
     this.layoutArea(state, staged);
     this.syncArea();
     this.bounds = this.sceneBounds();
+    this.wholeBounds = framingBounds(this.bounds, this.areaView?.label, placed);
     const gb = this.bounds || { x0: 0, x1: 1, z0: 0, z1: 1 };
     this.ground.scale.set(gb.x1 - gb.x0 + maxDim * 4, gb.z1 - gb.z0 + maxDim * 4, 1);
     this.ground.position.set((gb.x0 + gb.x1) / 2, -maxDim * 0.002, (gb.z0 + gb.z1) / 2);
@@ -246,8 +251,8 @@ export class Viewer {
     }
     this.pruneTextures();
 
-    // Refit on request, on a new unit layout, or when the Not placed area
-    // outgrew the last framing (so a taken-out item is always in view) — but
+    // Refit on request, on a new unit layout, or when the scene content
+    // outgrew the last framing — but
     // never under a dragged item; a pending refit waits for the drag to end.
     if (!this.dragging() && (this.refitPending || this.grewSinceFramed())) {
       const direction = this.viewSet ? this.camera.position.clone().sub(this.controls.target) : null;
@@ -347,36 +352,31 @@ export class Viewer {
   /** Box around the units and the Not placed area (null when there is neither). */
   sceneBounds() {
     let b = null;
-    const add = (x0, x1, z0, z1, y1) => {
-      if (!b) { b = { x0, x1, z0, z1, y1 }; return; }
+    const add = (x0, x1, y0, y1, z0, z1) => {
+      if (!b) { b = { x0, x1, y0, y1, z0, z1 }; return; }
       b.x0 = Math.min(b.x0, x0); b.x1 = Math.max(b.x1, x1);
+      b.y0 = Math.min(b.y0, y0); b.y1 = Math.max(b.y1, y1);
       b.z0 = Math.min(b.z0, z0); b.z1 = Math.max(b.z1, z1);
-      b.y1 = Math.max(b.y1, y1);
     };
-    for (const s of this.slots) add(s.ox, s.ox + s.L, 0, s.B, s.H);
+    for (const s of this.slots) add(s.ox, s.ox + s.L, 0, s.H, 0, s.B);
     const a = this.area;
-    if (a) add(a.x0 - a.margin, a.x1 + a.margin, -a.margin, a.z1 + a.margin, a.top);
+    if (a) add(a.x0 - a.margin, a.x1 + a.margin, 0, a.top, -a.margin, a.z1 + a.margin);
     return b;
   }
 
   /** Has the scene grown past what the last whole-scene framing showed? */
   grewSinceFramed() {
-    const b = this.bounds;
+    const b = this.wholeBounds;
     const f = this.framed;
     if (!b) return false;
     if (!f) return true;
     const eps = this.maxDim * 1e-6;
-    return b.x0 < f.x0 - eps || b.x1 > f.x1 + eps || b.z0 < f.z0 - eps || b.z1 > f.z1 + eps || b.y1 > f.y1 + eps;
+    return b.x0 < f.x0 - eps || b.x1 > f.x1 + eps || b.y0 < f.y0 - eps || b.y1 > f.y1 + eps || b.z0 < f.z0 - eps || b.z1 > f.z1 + eps;
   }
 
-  clampPosition(unitId, x, z, sx, sz) {
-    const slot = this.slots.find((s) => s.id === unitId);
-    const b = this.bounds;
-    if (!slot || !b) return { x, z };
-    return {
-      x: clamp(slot.ox + x, b.x0, b.x1 - sx) - slot.ox,
-      z: clamp(z, b.z0, b.z1 - sz),
-    };
+  resolveDragPosition(unitId, rawX, rawZ, snappedX, snappedZ, sx, sz) {
+    return resolveDraggedPosition(this.slots, this.gap, this.bounds, unitId,
+      { x: rawX, z: rawZ }, { x: snappedX, z: snappedZ }, { sx, sz });
   }
 
   buildUnit(u, slot, active, lengthUnit, maxDim) {
@@ -529,28 +529,21 @@ export class Viewer {
 
   /**
    * view: '3d' | 'top' | 'front' | 'side'. With a unitId, frames just that
-   * unit; otherwise the units and the Not placed area.
+   * unit; otherwise the whole scene.
    */
   setView(view = this.view, unitId = null, direction = null) {
     this.view = view;
     const slot = unitId ? this.slots.find((s) => s.id === unitId) : null;
     let b = null;
     if (slot) {
-      b = { x0: slot.ox, x1: slot.ox + slot.L, z0: 0, z1: slot.B, y1: slot.H };
+      b = { x0: slot.ox, x1: slot.ox + slot.L, y0: 0, y1: slot.H, z0: 0, z1: slot.B };
     } else {
-      this.framed = this.bounds && { ...this.bounds };
-      b = this.bounds && { ...this.bounds };
-      // Keep the area's floating label in the picture too.
-      const label = this.areaView?.label;
-      if (b && label) {
-        b.x0 = Math.min(b.x0, label.x0);
-        b.x1 = Math.max(b.x1, label.x1);
-        b.y1 = Math.max(b.y1, label.y1);
-      }
+      this.framed = this.wholeBounds && { ...this.wholeBounds };
+      b = this.wholeBounds && { ...this.wholeBounds };
     }
-    if (!b) b = { x0: 0, x1: 100, z0: 0, z1: 100, y1: 100 };
+    if (!b) b = { x0: 0, x1: 100, y0: 0, y1: 100, z0: 0, z1: 100 };
     this.frame = { ...b };
-    const min = new THREE.Vector3(b.x0, 0, b.z0);
+    const min = new THREE.Vector3(b.x0, b.y0, b.z0);
     const max = new THREE.Vector3(b.x1, b.y1, b.z1);
     const center = min.clone().add(max).multiplyScalar(0.5);
     const radius = Math.max(1e-3, max.clone().sub(min).length() / 2);
@@ -577,7 +570,7 @@ export class Viewer {
     const eps = this.maxDim * 1e-6;
     const outside = v.wx < f.x0 - eps || v.wx + v.box.sx > f.x1 + eps
       || v.wz < f.z0 - eps || v.wz + v.box.sz > f.z1 + eps
-      || v.box.y < -eps || v.box.y + v.box.sy > f.y1 + eps;
+      || v.box.y < f.y0 - eps || v.box.y + v.box.sy > f.y1 + eps;
     if (!outside) return;
     const direction = this.camera.position.clone().sub(this.controls.target);
     this.setView(this.view, null, direction);
@@ -683,14 +676,7 @@ export class Viewer {
    * x; null past the last unit's slot, which is the Not placed area.
    */
   slotAt(wx) {
-    const n = this.slots.length;
-    for (let i = 0; i < n; i++) {
-      const s = this.slots[i];
-      const lo = i === 0 ? -Infinity : s.ox - this.gap / 2;
-      const hi = s.ox + s.L + this.gap / 2;
-      if (wx >= lo && wx < hi) return s;
-    }
-    return null;
+    return slotAt(this.slots, this.gap, wx);
   }
 }
 

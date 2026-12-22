@@ -10,6 +10,34 @@ test('sizeFor maps [L, B, H] through the orientation', () => {
   assert.deepEqual(G.sizeFor([10, 20, 30], [2, 0, 1]), [30, 10, 20]);
 });
 
+test('resolveDraggedPosition keeps snaps inside scene bounds and the assigned slot', () => {
+  const slots = [
+    { id: 'a', ox: 0, L: 100 },
+    { id: 'b', ox: 130, L: 100 },
+  ];
+  const bounds = { x0: 0, x1: 400, z0: -3, z1: 103 };
+  const raw = { x: 90, z: 93 };
+  const size = { sx: 10, sz: 10 };
+
+  assert.equal(G.slotAt(slots, 30, 205).id, 'b');
+  assert.deepEqual(G.resolveDraggedPosition(slots, 30, bounds, 'a', raw, { x: 200, z: 100 }, size), raw);
+  assert.deepEqual(G.resolveDraggedPosition(slots, 30, bounds, 'a', raw, { x: 80, z: 100 }, size), { x: 80, z: 93 });
+  assert.deepEqual(G.resolveDraggedPosition(slots, 30, bounds, 'a', raw, raw, size), raw);
+});
+
+test('framingBounds includes labels and every placed box without changing stable bounds', () => {
+  const stable = { x0: 0, x1: 300, y0: 0, y1: 100, z0: -3, z1: 103 };
+  const label = { x0: -20, x1: 320, y1: 120 };
+  const placed = [
+    { wx: 10, wy: 0, wz: 10, box: { sx: 20, sy: 200, sz: 20 } },
+    { wx: 310, wy: -5, wz: 110, box: { sx: 30, sy: 20, sz: 40 } },
+  ];
+
+  assert.deepEqual(G.framingBounds(stable, label, placed),
+    { x0: -20, x1: 340, y0: -5, y1: 200, z0: -3, z1: 150 });
+  assert.deepEqual(stable, { x0: 0, x1: 300, y0: 0, y1: 100, z0: -3, z1: 103 });
+});
+
 test('turn keeps height; tips change it; repeated rotation returns to start', () => {
   const dims = [10, 20, 30];
   const p = [...G.DEFAULT_PERM];

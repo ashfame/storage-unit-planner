@@ -411,7 +411,7 @@ function applyDrag(id, unitId, rawX, rawZ) {
   const [sx, sy, sz] = M.instanceSize(item, inst);
   const others = M.unitEntries(s, unitId, id).map((e) => e.box);
   const snapped = snapPosition(unit, others, rawX, rawZ, sx, sz);
-  const { x, z } = viewer.clampPosition(unitId, snapped.x, snapped.z, sx, sz);
+  const { x, z } = viewer.resolveDragPosition(unitId, rawX, rawZ, snapped.x, snapped.z, sx, sz);
   inst.unitId = unitId;
   inst.x = x;
   inst.z = z;
