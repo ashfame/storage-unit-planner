@@ -41,6 +41,20 @@ test('framingBounds includes labels and every placed box without changing stable
   assert.deepEqual(stable, { x0: 0, x1: 300, y0: 0, y1: 100, z0: -3, z1: 103 });
 });
 
+test('a wider area label is framed but does not count as scene growth', () => {
+  const area = { x0: 0, x1: 300, y0: 0, y1: 100, z0: -3, z1: 103 };
+  const shortLabel = { x0: 200, x1: 280, y1: 110 };
+  const longLabel = { x0: 100, x1: 380, y1: 110 };
+  const framed = G.framingBounds(area, shortLabel, []);
+
+  assert.equal(G.framingBounds(area, longLabel, []).x1, 380);
+  assert.equal(G.exceedsBounds(G.framingBounds(area, null, []), framed, 1e-6), false);
+  assert.equal(G.exceedsBounds({ ...area, x1: 290 }, framed, 1e-6), false);
+  const tall = [{ wx: 10, wy: 0, wz: 10, box: { sx: 20, sy: 200, sz: 20 } }];
+  assert.equal(G.exceedsBounds(G.framingBounds(area, null, tall), framed, 1e-6), true);
+  assert.equal(G.exceedsBounds({ ...area, x1: 301 }, framed, 1e-6), true);
+});
+
 test('turn keeps height; tips change it; repeated rotation returns to start', () => {
   const dims = [10, 20, 30];
   const p = [...G.DEFAULT_PERM];

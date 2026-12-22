@@ -84,6 +84,12 @@ export function framingBounds(bounds, label, placed) {
   return result;
 }
 
+export function exceedsBounds(b, frame, eps) {
+  return b.x0 < frame.x0 - eps || b.x1 > frame.x1 + eps
+    || b.y0 < frame.y0 - eps || b.y1 > frame.y1 + eps
+    || b.z0 < frame.z0 - eps || b.z1 > frame.z1 + eps;
+}
+
 /** Rotate 90° around the vertical axis (footprint turns, height unchanged). */
 export function turnPerm(p) {
   return [p[2], p[1], p[0]];

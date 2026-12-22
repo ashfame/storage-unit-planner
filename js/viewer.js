@@ -6,7 +6,7 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { framingBounds, resolveDraggedPosition, slotAt } from './geometry.js';
+import { exceedsBounds, framingBounds, resolveDraggedPosition, slotAt } from './geometry.js';
 import { activeLayout, instanceBox, findItem } from './model.js';
 
 const BOX_GEO = new THREE.BoxGeometry(1, 1, 1);
@@ -44,6 +44,7 @@ export class Viewer {
     this.slots = []; // the active layout's units side by side: { id, ox, L, B, H }
     this.area = null; // Not placed area: { x0, x1, z1, margin, top, count }
     this.bounds = null; // stable units + Not placed area, in world coordinates
+    this.contentBounds = null;
     this.wholeBounds = null;
     this.framed = null;
     this.frame = null;
@@ -196,7 +197,8 @@ export class Viewer {
     this.layoutArea(state, staged);
     this.syncArea();
     this.bounds = this.sceneBounds();
-    this.wholeBounds = framingBounds(this.bounds, this.areaView?.label, placed);
+    this.contentBounds = framingBounds(this.bounds, null, placed);
+    this.wholeBounds = framingBounds(this.contentBounds, this.areaView?.label, []);
     const gb = this.bounds || { x0: 0, x1: 1, z0: 0, z1: 1 };
     this.ground.scale.set(gb.x1 - gb.x0 + maxDim * 4, gb.z1 - gb.z0 + maxDim * 4, 1);
     this.ground.position.set((gb.x0 + gb.x1) / 2, -maxDim * 0.002, (gb.z0 + gb.z1) / 2);
@@ -364,14 +366,13 @@ export class Viewer {
     return b;
   }
 
-  /** Has the scene grown past what the last whole-scene framing showed? */
+  /** Have the units, area or placed items grown past the last whole-scene framing? */
   grewSinceFramed() {
-    const b = this.wholeBounds;
+    const b = this.contentBounds;
     const f = this.framed;
     if (!b) return false;
     if (!f) return true;
-    const eps = this.maxDim * 1e-6;
-    return b.x0 < f.x0 - eps || b.x1 > f.x1 + eps || b.y0 < f.y0 - eps || b.y1 > f.y1 + eps || b.z0 < f.z0 - eps || b.z1 > f.z1 + eps;
+    return exceedsBounds(b, f, this.maxDim * 1e-6);
   }
 
   resolveDragPosition(unitId, rawX, rawZ, snappedX, snappedZ, sx, sz) {
